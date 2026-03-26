@@ -3,40 +3,100 @@
 import NextImage from "next/image";
 import { useState, useRef, useCallback, useEffect } from "react";
 import {
+  DEFAULT_GRID_SIZE,
   detectCellRegions,
   getCellBounds,
-  GRID_COLS,
-  GRID_ROWS,
-  GRID_SIZE,
+  SUPPORTED_GRID_SIZES,
   type CellRegion,
+  type GridMode,
+  type SupportedGridSize,
 } from "@/lib/crop-grid";
 
-const HANDLE_SIZE = 10; // handle pixel size on canvas
 const DEFAULT_DISPLAY_SIZE = 700;
 
 interface CropResult extends CellRegion {
   imageData: string;
 }
 
+interface ImageDimensions {
+  width: number;
+  height: number;
+}
+
 type AppState = "idle" | "preview" | "cropping" | "done";
+
+function getGridModeLabel(mode: GridMode) {
+  return mode === "auto" ? "自动" : `${mode} × ${mode}`;
+}
+
+function GridModeSelector({
+  value,
+  onChange,
+}: {
+  value: GridMode;
+  onChange: (mode: GridMode) => void;
+}) {
+  const options: GridMode[] = ["auto", ...SUPPORTED_GRID_SIZES];
+
+  return (
+    <div
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        padding: 6,
+        borderRadius: 14,
+        background: "var(--bg-surface)",
+        border: "1px solid var(--border-subtle)",
+        flexWrap: "wrap",
+      }}
+    >
+      {options.map((option) => {
+        const active = option === value;
+
+        return (
+          <button
+            key={option}
+            type="button"
+            onClick={() => onChange(option)}
+            style={{
+              padding: "8px 12px",
+              borderRadius: 10,
+              border: "none",
+              cursor: "pointer",
+              fontSize: 13,
+              fontWeight: active ? 700 : 500,
+              background: active ? "var(--accent)" : "transparent",
+              color: active ? "white" : "var(--text-secondary)",
+              transition: "all 0.2s ease",
+            }}
+          >
+            {getGridModeLabel(option)}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 // ─── Canvas drawing ────────────────────────────────────────────────────────────
 
 function drawImageCanvas(
   canvas: HTMLCanvasElement,
-  container: HTMLDivElement,
   img: HTMLImageElement,
   cells: CellRegion[],
-  selectedCell: number | null,
+  gridSize: SupportedGridSize,
+  imageDimensions: ImageDimensions,
   scale: number
 ) {
   const ctx = canvas.getContext("2d")!;
+  const { width: imageWidth, height: imageHeight } = imageDimensions;
 
   // Checkerboard
-  for (let r = 0; r < GRID_ROWS; r++) {
-    for (let c = 0; c < GRID_COLS; c++) {
-      const index = r * GRID_COLS + c;
-      const { left, top, right, bottom } = getCellBounds(index, GRID_SIZE, GRID_SIZE);
+  for (let r = 0; r < gridSize; r++) {
+    for (let c = 0; c < gridSize; c++) {
+      const index = r * gridSize + c;
+      const { left, top, right, bottom } = getCellBounds(index, imageWidth, imageHeight, gridSize);
       ctx.fillStyle = (r + c) % 2 === 0 ? "#2a2a2a" : "#222222";
       ctx.fillRect(left * scale, top * scale, (right - left) * scale, (bottom - top) * scale);
     }
@@ -48,15 +108,15 @@ function drawImageCanvas(
   // Grid lines
   ctx.strokeStyle = "rgba(255,255,255,0.18)";
   ctx.lineWidth = 1;
-  for (let i = 1; i < GRID_COLS; i++) {
-    const x = Math.round((i * GRID_SIZE * scale) / GRID_COLS);
+  for (let i = 1; i < gridSize; i++) {
+    const x = Math.round((i * imageWidth * scale) / gridSize);
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, canvas.height);
     ctx.stroke();
   }
-  for (let i = 1; i < GRID_ROWS; i++) {
-    const y = Math.round((i * GRID_SIZE * scale) / GRID_ROWS);
+  for (let i = 1; i < gridSize; i++) {
+    const y = Math.round((i * imageHeight * scale) / gridSize);
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(canvas.width, y);
@@ -66,17 +126,14 @@ function drawImageCanvas(
   // Orange crop outlines
   cells.forEach((cell) => {
     if (!cell.hasContent) return;
-    const isSelected = cell.index === selectedCell;
-    ctx.strokeStyle = isSelected ? "#fb923c" : "#f97316";
-    ctx.lineWidth = isSelected ? 2.5 : 1.5;
-    ctx.setLineDash(isSelected ? [] : []);
+    ctx.strokeStyle = "#f97316";
+    ctx.lineWidth = 1.5;
     ctx.strokeRect(
       cell.cropX * scale,
       cell.cropY * scale,
       cell.cropW * scale,
       cell.cropH * scale
     );
-    ctx.setLineDash([]);
   });
 
   // Outer border
@@ -174,31 +231,41 @@ function renderCellPreview(
 
 // ─── Image region analysis ────────────────────────────────────────────────────
 
-function analyzeImageRegions(imageDataUrl: string): Promise<CellRegion[]> {
+function analyzeImageRegions(
+  imageDataUrl: string,
+  gridMode: GridMode
+): Promise<{ cells: CellRegion[]; gridSize: SupportedGridSize; imageDimensions: ImageDimensions }> {
   return new Promise((resolve) => {
     const img = new window.Image();
     img.onload = () => {
+      const width = img.naturalWidth;
+      const height = img.naturalHeight;
       const offscreen = document.createElement("canvas");
-      offscreen.width = GRID_SIZE;
-      offscreen.height = GRID_SIZE;
+      offscreen.width = width;
+      offscreen.height = height;
       const ctx = offscreen.getContext("2d")!;
-      ctx.clearRect(0, 0, GRID_SIZE, GRID_SIZE);
-      ctx.drawImage(img, 0, 0, GRID_SIZE, GRID_SIZE);
-      const pixelData = ctx.getImageData(0, 0, GRID_SIZE, GRID_SIZE);
-      resolve(detectCellRegions(pixelData.data, GRID_SIZE, GRID_SIZE));
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+      const pixelData = ctx.getImageData(0, 0, width, height);
+      const detection = detectCellRegions(pixelData.data, width, height, gridMode);
+
+      resolve({
+        cells: detection.cells,
+        gridSize: detection.gridSize,
+        imageDimensions: { width, height },
+      });
     };
     img.src = imageDataUrl;
   });
 }
 
-// ─── Drag handle type ─────────────────────────────────────────────────────────
-
-type HandleType = "nw" | "n" | "ne" | "w" | "e" | "sw" | "s" | "se";
-
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export default function Home() {
   const [appState, setAppState] = useState<AppState>("idle");
+  const [gridMode, setGridMode] = useState<GridMode>("auto");
+  const [resolvedGridSize, setResolvedGridSize] = useState<SupportedGridSize>(DEFAULT_GRID_SIZE);
+  const [imageDimensions, setImageDimensions] = useState<ImageDimensions | null>(null);
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [previewCells, setPreviewCells] = useState<CellRegion[]>([]);
@@ -206,52 +273,51 @@ export default function Home() {
   const [isDragOver, setIsDragOver] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedCell, setSelectedCell] = useState<number | null>(null);
-
-  // Drag state
-  const dragRef = useRef<{
-    cellIndex: number;
-    handle: HandleType;
-    startMouseX: number;
-    startMouseY: number;
-    startCropX: number;
-    startCropY: number;
-    startCropW: number;
-    startCropH: number;
-  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const canvasWrapperRef = useRef<HTMLDivElement>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
   const cellsContainerRef = useRef<HTMLDivElement>(null);
+  const analysisRequestRef = useRef(0);
   const [canvasMetrics, setCanvasMetrics] = useState({
-    displaySize: DEFAULT_DISPLAY_SIZE,
-    scale: DEFAULT_DISPLAY_SIZE / GRID_SIZE,
+    displayWidth: DEFAULT_DISPLAY_SIZE,
+    displayHeight: DEFAULT_DISPLAY_SIZE,
+    scale: 1,
   });
 
   const updateCanvasMetrics = useCallback(() => {
     const container = previewContainerRef.current;
-    if (!container) {
+    if (!container || !imageDimensions) {
       setCanvasMetrics({
-        displaySize: DEFAULT_DISPLAY_SIZE,
-        scale: DEFAULT_DISPLAY_SIZE / GRID_SIZE,
+        displayWidth: DEFAULT_DISPLAY_SIZE,
+        displayHeight: DEFAULT_DISPLAY_SIZE,
+        scale: 1,
       });
       return;
     }
 
     const rect = container.getBoundingClientRect();
     const containerTop = rect.top;
-    const availableH = window.innerHeight - containerTop - 240;
-    const displaySize = Math.min(window.innerWidth - 80, availableH, 900);
+    const availableWidth = Math.max(240, Math.min(window.innerWidth - 80, 900));
+    const availableHeight = Math.max(240, window.innerHeight - containerTop - 240);
+    const scale = Math.min(
+      availableWidth / imageDimensions.width,
+      availableHeight / imageDimensions.height
+    );
+    const displayWidth = Math.max(1, Math.round(imageDimensions.width * scale));
+    const displayHeight = Math.max(1, Math.round(imageDimensions.height * scale));
+
     setCanvasMetrics((current) => {
-      if (current.displaySize === displaySize) {
+      if (
+        current.displayWidth === displayWidth &&
+        current.displayHeight === displayHeight
+      ) {
         return current;
       }
 
-      return { displaySize, scale: displaySize / GRID_SIZE };
+      return { displayWidth, displayHeight, scale };
     });
-  }, []);
+  }, [imageDimensions]);
 
   useEffect(() => {
     updateCanvasMetrics();
@@ -266,30 +332,30 @@ export default function Home() {
     if (appState === "preview" || appState === "cropping" || appState === "done") {
       updateCanvasMetrics();
     }
-  }, [appState, imageDataUrl, previewCells.length, results.length, updateCanvasMetrics]);
+  }, [appState, imageDataUrl, previewCells.length, results.length, imageDimensions, updateCanvasMetrics]);
 
   // Redraw image canvas
   const redrawImage = useCallback(() => {
     const canvas = canvasRef.current;
     const container = previewContainerRef.current;
-    if (!canvas || !container || !imageDataUrl) return;
+    if (!canvas || !container || !imageDataUrl || !imageDimensions) return;
 
-    const { displaySize, scale } = canvasMetrics;
-    canvas.width = displaySize;
-    canvas.height = displaySize;
-    canvas.style.width = `${displaySize}px`;
-    canvas.style.height = `${displaySize}px`;
+    const { displayWidth, displayHeight, scale } = canvasMetrics;
+    canvas.width = displayWidth;
+    canvas.height = displayHeight;
+    canvas.style.width = `${displayWidth}px`;
+    canvas.style.height = `${displayHeight}px`;
     canvas.style.display = "block";
 
     const cells = appState === "done" ? results : previewCells;
     const img = new window.Image();
     img.onload = () => {
       requestAnimationFrame(() => {
-        drawImageCanvas(canvas, container, img, cells, selectedCell, scale);
+        drawImageCanvas(canvas, img, cells, resolvedGridSize, imageDimensions, scale);
       });
     };
     img.src = imageDataUrl;
-  }, [imageDataUrl, appState, previewCells, results, selectedCell, canvasMetrics]);
+  }, [imageDataUrl, appState, previewCells, results, canvasMetrics, resolvedGridSize, imageDimensions]);
 
   // Render individual cell previews
   const renderCellPreviews = useCallback(() => {
@@ -325,6 +391,40 @@ export default function Home() {
   }, [imageDataUrl, previewCells.length, results.length, renderCellPreviews]);
 
   // Handle file
+  const analyzeAndPreviewImage = useCallback(async (url: string, nextGridMode: GridMode) => {
+    const requestId = analysisRequestRef.current + 1;
+    analysisRequestRef.current = requestId;
+
+    setIsAnalyzing(true);
+    setAppState("preview");
+    setResults([]);
+
+    try {
+      const { cells, gridSize, imageDimensions: nextImageDimensions } = await analyzeImageRegions(url, nextGridMode);
+      if (analysisRequestRef.current !== requestId) {
+        return;
+      }
+
+      setPreviewCells(cells);
+      setResolvedGridSize(gridSize);
+      setImageDimensions(nextImageDimensions);
+      setError(null);
+    } catch (error) {
+      if (analysisRequestRef.current !== requestId) {
+        return;
+      }
+
+      console.error("Analyze error:", error);
+      setPreviewCells([]);
+      setError("图片分析失败，请重试");
+      setAppState("idle");
+    } finally {
+      if (analysisRequestRef.current === requestId) {
+        setIsAnalyzing(false);
+      }
+    }
+  }, []);
+
   const handleFile = useCallback(async (file: File) => {
     if (!file.type.startsWith("image/")) {
       setError("请上传 PNG、JPG 或 WebP 格式的图片");
@@ -334,27 +434,31 @@ export default function Home() {
     setImageFile(file);
     setPreviewCells([]);
     setResults([]);
-    setSelectedCell(null);
     setIsAnalyzing(true);
 
     const reader = new FileReader();
     reader.onload = async (e) => {
       const url = e.target?.result as string;
       setImageDataUrl(url);
-
-      const img = new window.Image();
-      img.onload = async () => {
-        setAppState("preview");
-        setIsAnalyzing(true);
-        const cells = await analyzeImageRegions(url);
-        setPreviewCells(cells);
-        setIsAnalyzing(false);
-        requestAnimationFrame(() => redrawImage());
-      };
-      img.src = url;
+      await analyzeAndPreviewImage(url, gridMode);
     };
     reader.readAsDataURL(file);
-  }, [redrawImage]);
+  }, [analyzeAndPreviewImage, gridMode]);
+
+  const handleGridModeChange = useCallback(async (nextGridMode: GridMode) => {
+    if (gridMode === nextGridMode) {
+      return;
+    }
+
+    setGridMode(nextGridMode);
+
+    if (!imageDataUrl) {
+      setResolvedGridSize(nextGridMode === "auto" ? DEFAULT_GRID_SIZE : nextGridMode);
+      return;
+    }
+
+    await analyzeAndPreviewImage(imageDataUrl, nextGridMode);
+  }, [analyzeAndPreviewImage, gridMode, imageDataUrl]);
 
   const handleCrop = async () => {
     if (!imageFile || previewCells.length === 0) return;
@@ -363,8 +467,8 @@ export default function Home() {
 
     const formData = new FormData();
     formData.append("image", imageFile);
-    // Send current (possibly adjusted) crop coordinates to API
     formData.append("cropData", JSON.stringify(previewCells));
+    formData.append("gridSize", String(resolvedGridSize));
 
     try {
       const res = await fetch("/api/crop", { method: "POST", body: formData });
@@ -374,6 +478,9 @@ export default function Home() {
       }
       const data = await res.json();
       setResults(data.cells);
+      if (typeof data.gridSize === "number") {
+        setResolvedGridSize(data.gridSize as SupportedGridSize);
+      }
       setAppState("done");
     } catch (err) {
       setError(err instanceof Error ? err.message : "裁切失败，请重试");
@@ -382,13 +489,15 @@ export default function Home() {
   };
 
   const handleReset = () => {
+    analysisRequestRef.current += 1;
     setAppState("idle");
     setImageDataUrl(null);
     setImageFile(null);
+    setImageDimensions(null);
     setPreviewCells([]);
     setResults([]);
     setError(null);
-    setSelectedCell(null);
+    setResolvedGridSize(DEFAULT_GRID_SIZE);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
@@ -417,176 +526,9 @@ export default function Home() {
     URL.revokeObjectURL(url);
   };
 
-  // ─── Drag handlers ──────────────────────────────────────────────────────────
-
-  const getCanvasRect = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return null;
-    return canvas.getBoundingClientRect();
-  }, []);
-
-  const clampCrop = (cropX: number, cropY: number, cropW: number, cropH: number) => {
-    const x = Math.max(0, cropX);
-    const y = Math.max(0, cropY);
-    const r = Math.min(GRID_SIZE, cropX + cropW);
-    const b = Math.min(GRID_SIZE, cropY + cropH);
-    return {
-      cropX: x,
-      cropY: y,
-      cropW: Math.max(1, r - x),
-      cropH: Math.max(1, b - y),
-    };
-  };
-
-  const onHandleMouseDown = useCallback((e: React.MouseEvent, cellIndex: number, handle: HandleType) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setSelectedCell(cellIndex);
-
-    const cell = previewCells[cellIndex];
-    if (!cell || !cell.hasContent) return;
-
-    const canvasRect = getCanvasRect();
-    if (!canvasRect) return;
-
-    dragRef.current = {
-      cellIndex,
-      handle,
-      startMouseX: e.clientX,
-      startMouseY: e.clientY,
-      startCropX: cell.cropX,
-      startCropY: cell.cropY,
-      startCropW: cell.cropW,
-      startCropH: cell.cropH,
-    };
-  }, [previewCells, getCanvasRect]);
-
-  useEffect(() => {
-    const onMouseMove = (e: MouseEvent) => {
-      const drag = dragRef.current;
-      if (!drag) return;
-
-      const canvasRect = getCanvasRect();
-      if (!canvasRect) return;
-
-      const { scale } = canvasMetrics;
-
-      const dx = (e.clientX - drag.startMouseX) / scale;
-      const dy = (e.clientY - drag.startMouseY) / scale;
-
-      let { startCropX: cropX, startCropY: cropY, startCropW: cropW, startCropH: cropH } = drag;
-      const { handle } = drag;
-
-      switch (handle) {
-        case "se":
-          cropW = Math.max(1, drag.startCropW + dx);
-          cropH = Math.max(1, drag.startCropH + dy);
-          break;
-        case "sw":
-          cropX = drag.startCropX + dx;
-          cropW = Math.max(1, drag.startCropW - dx);
-          cropH = Math.max(1, drag.startCropH + dy);
-          break;
-        case "ne":
-          cropW = Math.max(1, drag.startCropW + dx);
-          cropY = drag.startCropY + dy;
-          cropH = Math.max(1, drag.startCropH - dy);
-          break;
-        case "nw":
-          cropX = drag.startCropX + dx;
-          cropY = drag.startCropY + dy;
-          cropW = Math.max(1, drag.startCropW - dx);
-          cropH = Math.max(1, drag.startCropH - dy);
-          break;
-        case "n":
-          cropY = drag.startCropY + dy;
-          cropH = Math.max(1, drag.startCropH - dy);
-          break;
-        case "s":
-          cropH = Math.max(1, drag.startCropH + dy);
-          break;
-        case "e":
-          cropW = Math.max(1, drag.startCropW + dx);
-          break;
-        case "w":
-          cropX = drag.startCropX + dx;
-          cropW = Math.max(1, drag.startCropW - dx);
-          break;
-      }
-
-      const clamped = clampCrop(cropX, cropY, cropW, cropH);
-      const finalX = clamped.cropX;
-      const finalY = clamped.cropY;
-      const finalR = clamped.cropX + clamped.cropW;
-      const finalB = clamped.cropY + clamped.cropH;
-
-      const updated = previewCells.map((c) =>
-        c.index === drag.cellIndex
-          ? { ...c, cropX: finalX, cropY: finalY, cropW: Math.max(1, finalR - finalX), cropH: Math.max(1, finalB - finalY) }
-          : c
-      );
-
-      setPreviewCells(updated);
-    };
-
-    const onMouseUp = () => {
-      if (dragRef.current) {
-        dragRef.current = null;
-        // Redraw canvas and cell previews after drag
-        setTimeout(() => {
-          redrawImage();
-          renderCellPreviews();
-        }, 0);
-      }
-    };
-
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
-    return () => {
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", onMouseUp);
-    };
-  }, [previewCells, getCanvasRect, redrawImage, renderCellPreviews, canvasMetrics]);
-
-  // ─── Compute handle positions ───────────────────────────────────────────────
-
   const activePreview = previewCells.filter((c) => c.hasContent);
   const activeResults = results.filter((r) => r.hasContent);
   const displayCells = appState === "done" ? results : previewCells;
-  const { scale } = canvasMetrics;
-
-  // Handle positions in display-pixel space
-  const handlePositions = displayCells.flatMap((cell) => {
-    if (!cell.hasContent) return [];
-    const px = cell.cropX * scale;
-    const py = cell.cropY * scale;
-    const pw = cell.cropW * scale;
-    const ph = cell.cropH * scale;
-    const hs = HANDLE_SIZE;
-    return [
-      { cellIndex: cell.index, handle: "nw" as HandleType, x: px - hs / 2, y: py - hs / 2 },
-      { cellIndex: cell.index, handle: "n"  as HandleType, x: px + pw / 2 - hs / 2, y: py - hs / 2 },
-      { cellIndex: cell.index, handle: "ne" as HandleType, x: px + pw - hs / 2, y: py - hs / 2 },
-      { cellIndex: cell.index, handle: "w"  as HandleType, x: px - hs / 2, y: py + ph / 2 - hs / 2 },
-      { cellIndex: cell.index, handle: "e"  as HandleType, x: px + pw - hs / 2, y: py + ph / 2 - hs / 2 },
-      { cellIndex: cell.index, handle: "sw" as HandleType, x: px - hs / 2, y: py + ph - hs / 2 },
-      { cellIndex: cell.index, handle: "s"  as HandleType, x: px + pw / 2 - hs / 2, y: py + ph - hs / 2 },
-      { cellIndex: cell.index, handle: "se" as HandleType, x: px + pw - hs / 2, y: py + ph - hs / 2 },
-    ];
-  });
-
-  const getHandleCursor = (h: HandleType) => {
-    const map: Record<HandleType, string> = {
-      nw: "nw-resize", se: "nw-resize",
-      ne: "ne-resize", sw: "ne-resize",
-      n: "n-resize", s: "n-resize",
-      e: "e-resize", w: "e-resize",
-    };
-    return map[h];
-  };
-
-  const handleColor = (cellIndex: number) =>
-    cellIndex === selectedCell ? "#fb923c" : "#f97316";
 
   return (
     <div
@@ -643,7 +585,7 @@ export default function Home() {
             >
               九宫格裁切器
             </h1>
-            <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 1 }}>1024 × 1024 透明背景 PNG</p>
+            <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 1 }}>任意尺寸图片 · 推荐方形透明 PNG</p>
           </div>
         </div>
         {appState !== "idle" && (
@@ -683,11 +625,20 @@ export default function Home() {
                 }}
               >
                 裁切你的{" "}
-                <span className="text-gradient">九宫格</span> 表情包
+                <span className="text-gradient">宫格</span> 表情包
               </h2>
               <p style={{ color: "var(--text-secondary)", fontSize: 15 }}>
-                上传 1024 × 1024 透明背景 PNG，自动检测并预览每一格内容区域
+                保持原图坐标分析与裁切，支持自动识别或手动选择 2 × 2、3 × 3、5 × 5
               </p>
+            </div>
+
+            <div style={{ marginBottom: 20, display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>网格模式</span>
+              <GridModeSelector value={gridMode} onChange={handleGridModeChange} />
+              <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                当前模式：{getGridModeLabel(gridMode)}
+                {gridMode === "auto" ? "，上传后自动判断" : ""}
+              </span>
             </div>
 
             <div
@@ -754,7 +705,7 @@ export default function Home() {
                 {isDragOver ? "释放以上传" : "点击上传或拖拽图片"}
               </p>
               <p style={{ fontSize: 13, color: "var(--text-muted)" }}>
-                支持 PNG、JPG、WebP，建议 1024 × 1024 px
+                支持 PNG、JPG、WebP，推荐方形布局以获得更稳定的识别结果
               </p>
               <div
                 style={{
@@ -768,8 +719,8 @@ export default function Home() {
                   border: "1px solid var(--border-subtle)",
                 }}
               >
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 8px)", gap: 2 }}>
-                  {Array.from({ length: 9 }).map((_, i) => (
+                <div style={{ display: "grid", gridTemplateColumns: `repeat(${resolvedGridSize}, 8px)`, gap: 2 }}>
+                  {Array.from({ length: resolvedGridSize * resolvedGridSize }).map((_, i) => (
                     <div
                       key={i}
                       style={{
@@ -780,7 +731,11 @@ export default function Home() {
                     />
                   ))}
                 </div>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>3 × 3 九宫格</span>
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                  {gridMode === "auto"
+                    ? `自动识别 ${resolvedGridSize} × ${resolvedGridSize}`
+                    : `${resolvedGridSize} × ${resolvedGridSize} 手动模式`}
+                </span>
               </div>
             </div>
 
@@ -819,12 +774,19 @@ export default function Home() {
                     橙色线 = 待裁切区域
                   </span>
                 )}
-                {appState === "preview" && (
-                  <span style={{ fontSize: 11, color: "var(--accent)", background: "var(--accent-dim)", padding: "2px 8px", borderRadius: 10 }}>
-                    拖动边角调整区域
+                <span style={{ fontSize: 11, color: "var(--accent)", background: "var(--accent-dim)", padding: "2px 8px", borderRadius: 10 }}>
+                  {gridMode === "auto"
+                    ? `自动识别为 ${resolvedGridSize} × ${resolvedGridSize}`
+                    : `手动锁定 ${resolvedGridSize} × ${resolvedGridSize}`}
+                </span>
+                {imageDimensions && (
+                  <span style={{ fontSize: 11, color: "var(--text-muted)", background: "var(--bg-elevated)", padding: "2px 8px", borderRadius: 10, border: "1px solid var(--border-subtle)" }}>
+                    原图 {imageDimensions.width} × {imageDimensions.height}
                   </span>
                 )}
               </div>
+
+              <GridModeSelector value={gridMode} onChange={handleGridModeChange} />
 
               <div
                 ref={previewContainerRef}
@@ -841,96 +803,8 @@ export default function Home() {
                 <canvas
                   ref={canvasRef}
                   style={{ display: "block" }}
-                  onClick={(e) => {
-                    // Deselect on canvas click
-                    const rect = canvasRef.current?.getBoundingClientRect();
-                    if (!rect) return;
-                    const x = e.clientX - rect.left;
-                    const y = e.clientY - rect.top;
-                    // Check if click is inside any cell
-                    let hit = false;
-                    displayCells.forEach((cell) => {
-                      if (!cell.hasContent) return;
-                      const px = cell.cropX * scale;
-                      const py = cell.cropY * scale;
-                      const pw = cell.cropW * scale;
-                      const ph = cell.cropH * scale;
-                      if (x >= px && x <= px + pw && y >= py && y <= py + ph) {
-                        setSelectedCell(cell.index);
-                        hit = true;
-                      }
-                    });
-                    if (!hit) setSelectedCell(null);
-                  }}
                 />
-
-                {/* Handle overlay — only in preview state */}
-                {appState === "preview" && (
-                  <div
-                    ref={canvasWrapperRef}
-                    style={{
-                      position: "absolute",
-                      inset: 0,
-                      pointerEvents: "none",
-                    }}
-                  >
-                    {handlePositions.map(({ cellIndex, handle, x, y }) => (
-                      <div
-                        key={`${cellIndex}-${handle}`}
-                        onMouseDown={(e) => onHandleMouseDown(e, cellIndex, handle)}
-                        style={{
-                          position: "absolute",
-                          left: x,
-                          top: y,
-                          width: HANDLE_SIZE,
-                          height: HANDLE_SIZE,
-                          background: handleColor(cellIndex),
-                          border: "2px solid rgba(255,255,255,0.9)",
-                          borderRadius: handle === "n" || handle === "s" ? "50%" : handle === "w" || handle === "e" ? "50%" : "3px",
-                          cursor: getHandleCursor(handle),
-                          pointerEvents: "all",
-                          boxShadow: "0 1px 4px rgba(0,0,0,0.5)",
-                          transition: "transform 0.1s ease",
-                          zIndex: cellIndex === selectedCell ? 10 : 5,
-                        }}
-                        onMouseEnter={(e) => {
-                          (e.currentTarget as HTMLDivElement).style.transform = "scale(1.3)";
-                        }}
-                        onMouseLeave={(e) => {
-                          (e.currentTarget as HTMLDivElement).style.transform = "scale(1)";
-                        }}
-                      />
-                    ))}
-                  </div>
-                )}
               </div>
-
-              {/* Selected cell info */}
-              {appState === "preview" && selectedCell !== null && previewCells[selectedCell]?.hasContent && (
-                <div style={{
-                  display: "flex", alignItems: "center", gap: 8,
-                  padding: "6px 14px", borderRadius: 12,
-                  background: "var(--bg-elevated)", border: "1px solid var(--border-default)",
-                  fontSize: 12, color: "var(--text-secondary)",
-                }}>
-                  <span style={{ color: "var(--accent)", fontWeight: 600 }}>#{selectedCell + 1}</span>
-                  <span>
-                    {previewCells[selectedCell].cropW} × {previewCells[selectedCell].cropH} px
-                  </span>
-                  <span style={{ color: "var(--text-muted)" }}>
-                    ({previewCells[selectedCell].cropX}, {previewCells[selectedCell].cropY})
-                  </span>
-                  <button
-                    onClick={() => setSelectedCell(null)}
-                    style={{
-                      background: "none", border: "none", color: "var(--text-muted)",
-                      cursor: "pointer", fontSize: 16, lineHeight: 1, padding: "0 0 0 4px",
-                    }}
-                  >
-                    ×
-                  </button>
-                </div>
-              )}
             </div>
 
             {/* 2. Crop region previews */}
@@ -953,7 +827,7 @@ export default function Home() {
                     background: "var(--accent-dim)", padding: "2px 8px",
                     borderRadius: 10,
                   }}>
-                    {activePreview.length > 0 ? activePreview.length : activeResults.filter(c => c.hasContent).length} 个表情包
+                    {activePreview.length > 0 ? activePreview.length : activeResults.length} 个表情包
                   </span>
                 </div>
 
@@ -1015,7 +889,8 @@ export default function Home() {
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2.5">
                     <polyline points="20,6 9,17 4,12" />
                   </svg>
-                  检测到 <strong style={{ color: "var(--accent)" }}>{activePreview.length}</strong> 个表情包，确认无误后点击裁切
+                  当前按 <strong style={{ color: "var(--accent)" }}>{resolvedGridSize} × {resolvedGridSize}</strong> 网格检测到{" "}
+                  <strong style={{ color: "var(--accent)" }}>{activePreview.length}</strong> 个表情包
                 </div>
                 <button className="btn-primary" onClick={handleCrop} style={{ minWidth: 160 }}>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -1052,7 +927,7 @@ export default function Home() {
                   裁切完成
                 </h3>
                 <p style={{ fontSize: 13, color: "var(--text-muted)" }}>
-                  共 {activeResults.length} 个表情包 · 点击图片下载单个 · 打包下载全部
+                  {resolvedGridSize} × {resolvedGridSize} 网格，共 {activeResults.length} 个表情包 · 点击图片下载单个 · 打包下载全部
                 </p>
               </div>
               <button className="btn-primary" onClick={downloadAll}>

@@ -1,10 +1,14 @@
 export const GRID_SIZE = 1024;
-export const GRID_COLS = 3;
-export const GRID_ROWS = 3;
+export const DEFAULT_GRID_SIZE = 3 as const;
+export const SUPPORTED_GRID_SIZES = [2, 3, 5] as const;
 
 const ALPHA_MIN = 1;
 const NOISE_COMPONENT_AREA = 8;
 const CROP_PADDING = 5;
+const AUTO_DETECT_FALLBACK = DEFAULT_GRID_SIZE;
+
+export type SupportedGridSize = (typeof SUPPORTED_GRID_SIZES)[number];
+export type GridMode = "auto" | SupportedGridSize;
 
 export interface CellRegion {
   index: number;
@@ -13,6 +17,11 @@ export interface CellRegion {
   cropY: number;
   cropW: number;
   cropH: number;
+}
+
+export interface CellDetectionResult {
+  cells: CellRegion[];
+  gridSize: SupportedGridSize;
 }
 
 interface ComponentBounds {
@@ -32,30 +41,51 @@ interface CellBounds {
   bottom: number;
 }
 
+type PixelData = Uint8Array | Uint8ClampedArray;
+
 function getGridLine(index: number, segments: number, size: number) {
   return Math.round((index * size) / segments);
 }
 
-export function getCellBounds(index: number, width: number, height: number): CellBounds {
-  const row = Math.floor(index / GRID_COLS);
-  const col = index % GRID_COLS;
+export function isSupportedGridSize(value: number): value is SupportedGridSize {
+  return SUPPORTED_GRID_SIZES.includes(value as SupportedGridSize);
+}
+
+export function normalizeGridSize(value: number): SupportedGridSize {
+  return isSupportedGridSize(value) ? value : AUTO_DETECT_FALLBACK;
+}
+
+export function getCellBounds(
+  index: number,
+  width: number,
+  height: number,
+  gridSize: SupportedGridSize = AUTO_DETECT_FALLBACK
+): CellBounds {
+  const row = Math.floor(index / gridSize);
+  const col = index % gridSize;
 
   return {
-    left: getGridLine(col, GRID_COLS, width),
-    top: getGridLine(row, GRID_ROWS, height),
-    right: getGridLine(col + 1, GRID_COLS, width),
-    bottom: getGridLine(row + 1, GRID_ROWS, height),
+    left: getGridLine(col, gridSize, width),
+    top: getGridLine(row, gridSize, height),
+    right: getGridLine(col + 1, gridSize, width),
+    bottom: getGridLine(row + 1, gridSize, height),
   };
 }
 
-function getCellIndexForPoint(x: number, y: number, width: number, height: number) {
-  const col = Math.min(GRID_COLS - 1, Math.max(0, Math.floor((x * GRID_COLS) / width)));
-  const row = Math.min(GRID_ROWS - 1, Math.max(0, Math.floor((y * GRID_ROWS) / height)));
+function getCellIndexForPoint(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  gridSize: SupportedGridSize
+) {
+  const col = Math.min(gridSize - 1, Math.max(0, Math.floor((x * gridSize) / width)));
+  const row = Math.min(gridSize - 1, Math.max(0, Math.floor((y * gridSize) / height)));
 
-  return row * GRID_COLS + col;
+  return row * gridSize + col;
 }
 
-function collectConnectedComponents(data: Uint8Array, width: number, height: number) {
+function collectConnectedComponents(data: PixelData, width: number, height: number) {
   const visited = new Uint8Array(width * height);
   const components: ComponentBounds[] = [];
   const neighbors = [
@@ -140,9 +170,70 @@ function collectConnectedComponents(data: Uint8Array, width: number, height: num
   return components;
 }
 
-export function detectCellRegions(data: Uint8Array, width: number, height: number): CellRegion[] {
-  const cells = Array.from({ length: GRID_COLS * GRID_ROWS }, (_, index) => {
-    const bounds = getCellBounds(index, width, height);
+function getSignificantComponents(components: ComponentBounds[], width: number, height: number) {
+  if (components.length === 0) {
+    return [];
+  }
+
+  const maxArea = Math.max(...components.map((component) => component.area));
+  const areaThreshold = Math.max(Math.round(maxArea * 0.18), Math.round(width * height * 0.002));
+
+  return components.filter((component) => component.area >= areaThreshold);
+}
+
+function scoreGridSize(
+  components: ComponentBounds[],
+  width: number,
+  height: number,
+  gridSize: SupportedGridSize
+) {
+  if (components.length === 0) {
+    return 0;
+  }
+
+  const occupancy = new Map<number, number>();
+  for (const component of components) {
+    const cellIndex = getCellIndexForPoint(component.centerX, component.centerY, width, height, gridSize);
+    occupancy.set(cellIndex, (occupancy.get(cellIndex) ?? 0) + 1);
+  }
+
+  const occupiedCellCount = occupancy.size;
+  const collisionCount = components.length - occupiedCellCount;
+  const completeness = occupiedCellCount / (gridSize * gridSize);
+  const collisionPenalty = collisionCount / components.length;
+
+  return completeness - collisionPenalty * 0.9;
+}
+
+function autoDetectGridSize(components: ComponentBounds[], width: number, height: number): SupportedGridSize {
+  const significantComponents = getSignificantComponents(components, width, height);
+
+  if (significantComponents.length === 0) {
+    return AUTO_DETECT_FALLBACK;
+  }
+
+  let bestGridSize: SupportedGridSize = AUTO_DETECT_FALLBACK;
+  let bestScore = Number.NEGATIVE_INFINITY;
+
+  for (const gridSize of SUPPORTED_GRID_SIZES) {
+    const score = scoreGridSize(significantComponents, width, height, gridSize);
+    if (score > bestScore) {
+      bestScore = score;
+      bestGridSize = gridSize;
+    }
+  }
+
+  return bestGridSize;
+}
+
+function buildCellRegions(
+  components: ComponentBounds[],
+  width: number,
+  height: number,
+  gridSize: SupportedGridSize
+): CellRegion[] {
+  const cells = Array.from({ length: gridSize * gridSize }, (_, index) => {
+    const bounds = getCellBounds(index, width, height, gridSize);
 
     return {
       index,
@@ -161,8 +252,8 @@ export function detectCellRegions(data: Uint8Array, width: number, height: numbe
     maxY: -1,
   }));
 
-  for (const component of collectConnectedComponents(data, width, height)) {
-    const cellIndex = getCellIndexForPoint(component.centerX, component.centerY, width, height);
+  for (const component of components) {
+    const cellIndex = getCellIndexForPoint(component.centerX, component.centerY, width, height, gridSize);
     const aggregate = aggregateBounds[cellIndex];
 
     cells[cellIndex].hasContent = true;
@@ -191,4 +282,20 @@ export function detectCellRegions(data: Uint8Array, width: number, height: numbe
       cropH: Math.max(1, cropBottom - cropY),
     };
   });
+}
+
+export function detectCellRegions(
+  data: PixelData,
+  width: number,
+  height: number,
+  gridMode: GridMode = "auto"
+): CellDetectionResult {
+  const components = collectConnectedComponents(data, width, height);
+  const gridSize =
+    gridMode === "auto" ? autoDetectGridSize(components, width, height) : normalizeGridSize(gridMode);
+
+  return {
+    cells: buildCellRegions(components, width, height, gridSize),
+    gridSize,
+  };
 }

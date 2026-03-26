@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import sharp from "sharp";
-import { detectCellRegions, GRID_COLS, GRID_ROWS, GRID_SIZE, type CellRegion } from "@/lib/crop-grid";
+import {
+  detectCellRegions,
+  normalizeGridSize,
+  type CellRegion,
+  type GridMode,
+  type SupportedGridSize,
+} from "@/lib/crop-grid";
 
 interface CellResult {
   index: number;
@@ -17,6 +23,7 @@ export async function POST(request: NextRequest) {
     const formData = await request.formData();
     const file = formData.get("image") as File | null;
     const cropDataStr = formData.get("cropData") as string | null;
+    const gridSizeStr = formData.get("gridSize") as string | null;
 
     if (!file) {
       return NextResponse.json({ error: "未找到上传的图片" }, { status: 400 });
@@ -34,28 +41,26 @@ export async function POST(request: NextRequest) {
 
     const buffer = Buffer.from(await file.arrayBuffer());
 
-    // Load image and get raw pixel data
-    const image = sharp(buffer);
-    const metadata = await image.metadata();
-    const { width = GRID_SIZE, height = GRID_SIZE } = metadata;
-
-    // Ensure we have enough pixels
-    const imgWidth = Math.max(width, GRID_SIZE);
-    const imgHeight = Math.max(height, GRID_SIZE);
-
-    const rgbaBuffer = await sharp(buffer)
+    const { data: rgbaBuffer, info } = await sharp(buffer)
       .ensureAlpha()
-      .resize(imgWidth, imgHeight, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
       .raw()
-      .toBuffer();
+      .toBuffer({ resolveWithObject: true });
 
-    const detectedCells = detectCellRegions(rgbaBuffer, imgWidth, imgHeight);
+    const imgWidth = info.width;
+    const imgHeight = info.height;
+
+    const requestedGridSize = gridSizeStr ? normalizeGridSize(Number(gridSizeStr)) : null;
+    const detected = detectCellRegions(
+      rgbaBuffer,
+      imgWidth,
+      imgHeight,
+      (requestedGridSize ?? "auto") as GridMode
+    );
+    const resolvedGridSize: SupportedGridSize = requestedGridSize ?? detected.gridSize;
 
     const cells: CellResult[] = [];
 
-    for (let row = 0; row < GRID_ROWS; row++) {
-      for (let col = 0; col < GRID_COLS; col++) {
-        const index = row * GRID_COLS + col;
+    for (let index = 0; index < resolvedGridSize * resolvedGridSize; index++) {
 
         // Use client-provided crop coordinates if available
         const clientCell = clientCropData?.find((c) => c.index === index);
@@ -65,14 +70,15 @@ export async function POST(request: NextRequest) {
         let imageData = "";
 
         if (clientCell && clientCell.hasContent) {
-          // Use client's adjusted crop coordinates
-          cropX = clientCell.cropX;
-          cropY = clientCell.cropY;
-          cropW = clientCell.cropW;
-          cropH = clientCell.cropH;
+          cropX = Math.max(0, Math.min(imgWidth - 1, Math.round(clientCell.cropX)));
+          cropY = Math.max(0, Math.min(imgHeight - 1, Math.round(clientCell.cropY)));
+          const maxWidth = imgWidth - cropX;
+          const maxHeight = imgHeight - cropY;
+          cropW = Math.max(1, Math.min(maxWidth, Math.round(clientCell.cropW)));
+          cropH = Math.max(1, Math.min(maxHeight, Math.round(clientCell.cropH)));
           hasContent = true;
         } else {
-          const detectedCell = detectedCells[index];
+          const detectedCell = detected.cells[index];
           cropX = detectedCell.cropX;
           cropY = detectedCell.cropY;
           cropW = detectedCell.cropW;
@@ -91,10 +97,9 @@ export async function POST(request: NextRequest) {
         }
 
         cells.push({ index, hasContent, cropX, cropY, cropW, cropH, imageData });
-      }
     }
 
-    return NextResponse.json({ cells });
+    return NextResponse.json({ cells, gridSize: resolvedGridSize });
   } catch (error) {
     console.error("Crop error:", error);
     return NextResponse.json(
