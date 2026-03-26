@@ -1,21 +1,18 @@
 "use client";
 
+import NextImage from "next/image";
 import { useState, useRef, useCallback, useEffect } from "react";
+import {
+  detectCellRegions,
+  getCellBounds,
+  GRID_COLS,
+  GRID_ROWS,
+  GRID_SIZE,
+  type CellRegion,
+} from "@/lib/crop-grid";
 
-const GRID_SIZE = 1024;
-const GRID_COLS = 3;
-const GRID_ROWS = 3;
-const CELL_SIZE = Math.floor(GRID_SIZE / GRID_COLS); // 341
-const ALPHA_THRESHOLD = 10;
-
-interface CellRegion {
-  index: number;
-  hasContent: boolean;
-  cropX: number;
-  cropY: number;
-  cropW: number;
-  cropH: number;
-}
+const HANDLE_SIZE = 10; // handle pixel size on canvas
+const DEFAULT_DISPLAY_SIZE = 700;
 
 interface CropResult extends CellRegion {
   imageData: string;
@@ -23,78 +20,73 @@ interface CropResult extends CellRegion {
 
 type AppState = "idle" | "preview" | "cropping" | "done";
 
-// Draw the full image canvas with grid lines and orange crop outlines
-// Canvas internal resolution = display size, no CSS scaling → crisp borders
+// ─── Canvas drawing ────────────────────────────────────────────────────────────
+
 function drawImageCanvas(
   canvas: HTMLCanvasElement,
   container: HTMLDivElement,
   img: HTMLImageElement,
-  cells: CellRegion[]
+  cells: CellRegion[],
+  selectedCell: number | null,
+  scale: number
 ) {
-  const containerTop = container.getBoundingClientRect().top;
-  const availableH = window.innerHeight - containerTop - 200;
-  const displaySize = Math.min(window.innerWidth - 80, availableH, 900);
-
-  // Canvas pixel size = display size (no CSS scaling)
-  canvas.width = displaySize;
-  canvas.height = displaySize;
-  canvas.style.width = `${displaySize}px`;
-  canvas.style.height = `${displaySize}px`;
-  canvas.style.display = "block";
-
-  const scale = displaySize / GRID_SIZE;
   const ctx = canvas.getContext("2d")!;
-  const cs = Math.round(CELL_SIZE * scale);
 
   // Checkerboard
   for (let r = 0; r < GRID_ROWS; r++) {
     for (let c = 0; c < GRID_COLS; c++) {
+      const index = r * GRID_COLS + c;
+      const { left, top, right, bottom } = getCellBounds(index, GRID_SIZE, GRID_SIZE);
       ctx.fillStyle = (r + c) % 2 === 0 ? "#2a2a2a" : "#222222";
-      ctx.fillRect(c * cs, r * cs, cs, cs);
+      ctx.fillRect(left * scale, top * scale, (right - left) * scale, (bottom - top) * scale);
     }
   }
 
-  // Draw image scaled to display size
-  ctx.drawImage(img, 0, 0, displaySize, displaySize);
+  // Image
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
   // Grid lines
   ctx.strokeStyle = "rgba(255,255,255,0.18)";
   ctx.lineWidth = 1;
   for (let i = 1; i < GRID_COLS; i++) {
-    const x = i * cs;
+    const x = Math.round((i * GRID_SIZE * scale) / GRID_COLS);
     ctx.beginPath();
     ctx.moveTo(x, 0);
-    ctx.lineTo(x, displaySize);
+    ctx.lineTo(x, canvas.height);
     ctx.stroke();
   }
   for (let i = 1; i < GRID_ROWS; i++) {
-    const y = i * cs;
+    const y = Math.round((i * GRID_SIZE * scale) / GRID_ROWS);
     ctx.beginPath();
     ctx.moveTo(0, y);
-    ctx.lineTo(displaySize, y);
+    ctx.lineTo(canvas.width, y);
     ctx.stroke();
   }
 
-  // Orange crop region outlines (scaled to display pixels)
+  // Orange crop outlines
   cells.forEach((cell) => {
     if (!cell.hasContent) return;
-    ctx.strokeStyle = "#f97316";
-    ctx.lineWidth = 2;
+    const isSelected = cell.index === selectedCell;
+    ctx.strokeStyle = isSelected ? "#fb923c" : "#f97316";
+    ctx.lineWidth = isSelected ? 2.5 : 1.5;
+    ctx.setLineDash(isSelected ? [] : []);
     ctx.strokeRect(
       cell.cropX * scale,
       cell.cropY * scale,
       cell.cropW * scale,
       cell.cropH * scale
     );
+    ctx.setLineDash([]);
   });
 
   // Outer border
   ctx.strokeStyle = "rgba(255,255,255,0.3)";
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(0.75, 0.75, displaySize - 1.5, displaySize - 1.5);
+  ctx.strokeRect(0.75, 0.75, canvas.width - 1.5, canvas.height - 1.5);
 }
 
-// Render a single crop region preview into a container div
+// ─── Cell preview renderer ──────────────────────────────────────────────────────
+
 function renderCellPreview(
   container: HTMLDivElement,
   img: HTMLImageElement,
@@ -102,12 +94,11 @@ function renderCellPreview(
 ) {
   container.innerHTML = "";
 
-  const MAX = 140; // max preview size
+  const MAX = 140;
   const scale = Math.min(MAX / cell.cropW, MAX / cell.cropH, 1);
   const w = Math.round(cell.cropW * scale);
   const h = Math.round(cell.cropH * scale);
 
-  // Checkerboard background
   container.style.width = `${w}px`;
   container.style.height = `${h}px`;
   container.style.position = "relative";
@@ -146,28 +137,17 @@ function renderCellPreview(
     return;
   }
 
-  // Draw cropped image
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d")!;
-
-  // Draw from source using source clipping
-  ctx.drawImage(
-    img,
-    cell.cropX, cell.cropY, cell.cropW, cell.cropH,
-    0, 0, w, h
-  );
-
+  ctx.drawImage(img, cell.cropX, cell.cropY, cell.cropW, cell.cropH, 0, 0, w, h);
   container.appendChild(canvas);
 
-  // Orange border overlay: semi-transparent mask outside crop + border line
-  // Since canvas IS the crop, draw border directly on it
   ctx.strokeStyle = "#f97316";
   ctx.lineWidth = 2;
   ctx.strokeRect(1, 1, w - 2, h - 2);
 
-  // Index badge
   const badge = document.createElement("div");
   badge.style.cssText = `
     position: absolute; top: 5px; left: 5px;
@@ -180,7 +160,6 @@ function renderCellPreview(
   badge.textContent = String(cell.index + 1);
   container.appendChild(badge);
 
-  // Crop size label
   const label = document.createElement("div");
   label.style.cssText = `
     position: absolute; bottom: 4px; right: 5px;
@@ -193,6 +172,31 @@ function renderCellPreview(
   container.appendChild(label);
 }
 
+// ─── Image region analysis ────────────────────────────────────────────────────
+
+function analyzeImageRegions(imageDataUrl: string): Promise<CellRegion[]> {
+  return new Promise((resolve) => {
+    const img = new window.Image();
+    img.onload = () => {
+      const offscreen = document.createElement("canvas");
+      offscreen.width = GRID_SIZE;
+      offscreen.height = GRID_SIZE;
+      const ctx = offscreen.getContext("2d")!;
+      ctx.clearRect(0, 0, GRID_SIZE, GRID_SIZE);
+      ctx.drawImage(img, 0, 0, GRID_SIZE, GRID_SIZE);
+      const pixelData = ctx.getImageData(0, 0, GRID_SIZE, GRID_SIZE);
+      resolve(detectCellRegions(pixelData.data, GRID_SIZE, GRID_SIZE));
+    };
+    img.src = imageDataUrl;
+  });
+}
+
+// ─── Drag handle type ─────────────────────────────────────────────────────────
+
+type HandleType = "nw" | "n" | "ne" | "w" | "e" | "sw" | "s" | "se";
+
+// ─── Main component ───────────────────────────────────────────────────────────
+
 export default function Home() {
   const [appState, setAppState] = useState<AppState>("idle");
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
@@ -202,29 +206,90 @@ export default function Home() {
   const [isDragOver, setIsDragOver] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedCell, setSelectedCell] = useState<number | null>(null);
+
+  // Drag state
+  const dragRef = useRef<{
+    cellIndex: number;
+    handle: HandleType;
+    startMouseX: number;
+    startMouseY: number;
+    startCropX: number;
+    startCropY: number;
+    startCropW: number;
+    startCropH: number;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvasWrapperRef = useRef<HTMLDivElement>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
   const cellsContainerRef = useRef<HTMLDivElement>(null);
+  const [canvasMetrics, setCanvasMetrics] = useState({
+    displaySize: DEFAULT_DISPLAY_SIZE,
+    scale: DEFAULT_DISPLAY_SIZE / GRID_SIZE,
+  });
 
-  // Redraw image canvas — always loads from data URL to ensure fresh render
+  const updateCanvasMetrics = useCallback(() => {
+    const container = previewContainerRef.current;
+    if (!container) {
+      setCanvasMetrics({
+        displaySize: DEFAULT_DISPLAY_SIZE,
+        scale: DEFAULT_DISPLAY_SIZE / GRID_SIZE,
+      });
+      return;
+    }
+
+    const rect = container.getBoundingClientRect();
+    const containerTop = rect.top;
+    const availableH = window.innerHeight - containerTop - 240;
+    const displaySize = Math.min(window.innerWidth - 80, availableH, 900);
+    setCanvasMetrics((current) => {
+      if (current.displaySize === displaySize) {
+        return current;
+      }
+
+      return { displaySize, scale: displaySize / GRID_SIZE };
+    });
+  }, []);
+
+  useEffect(() => {
+    updateCanvasMetrics();
+
+    window.addEventListener("resize", updateCanvasMetrics);
+    return () => {
+      window.removeEventListener("resize", updateCanvasMetrics);
+    };
+  }, [updateCanvasMetrics]);
+
+  useEffect(() => {
+    if (appState === "preview" || appState === "cropping" || appState === "done") {
+      updateCanvasMetrics();
+    }
+  }, [appState, imageDataUrl, previewCells.length, results.length, updateCanvasMetrics]);
+
+  // Redraw image canvas
   const redrawImage = useCallback(() => {
     const canvas = canvasRef.current;
     const container = previewContainerRef.current;
     if (!canvas || !container || !imageDataUrl) return;
 
-    const cells = appState === "done" ? results : previewCells;
+    const { displaySize, scale } = canvasMetrics;
+    canvas.width = displaySize;
+    canvas.height = displaySize;
+    canvas.style.width = `${displaySize}px`;
+    canvas.style.height = `${displaySize}px`;
+    canvas.style.display = "block";
 
+    const cells = appState === "done" ? results : previewCells;
     const img = new window.Image();
     img.onload = () => {
-      // Use requestAnimationFrame to ensure canvas is painted after DOM update
       requestAnimationFrame(() => {
-        drawImageCanvas(canvas, container, img, cells);
+        drawImageCanvas(canvas, container, img, cells, selectedCell, scale);
       });
     };
     img.src = imageDataUrl;
-  }, [imageDataUrl, appState, previewCells, results]);
+  }, [imageDataUrl, appState, previewCells, results, selectedCell, canvasMetrics]);
 
   // Render individual cell previews
   const renderCellPreviews = useCallback(() => {
@@ -249,13 +314,15 @@ export default function Home() {
 
   useEffect(() => {
     redrawImage();
-  }, [redrawImage, imageDataUrl]);
+  }, [redrawImage]);
 
   useEffect(() => {
-    if (imageDataUrl && (previewCells.length > 0 || results.length > 0)) {
-      renderCellPreviews();
+    if (!imageDataUrl || (previewCells.length === 0 && results.length === 0)) {
+      return;
     }
-  }, [renderCellPreviews, imageDataUrl]);
+
+    renderCellPreviews();
+  }, [imageDataUrl, previewCells.length, results.length, renderCellPreviews]);
 
   // Handle file
   const handleFile = useCallback(async (file: File) => {
@@ -267,6 +334,7 @@ export default function Home() {
     setImageFile(file);
     setPreviewCells([]);
     setResults([]);
+    setSelectedCell(null);
     setIsAnalyzing(true);
 
     const reader = new FileReader();
@@ -274,77 +342,19 @@ export default function Home() {
       const url = e.target?.result as string;
       setImageDataUrl(url);
 
-      const img = new Image();
+      const img = new window.Image();
       img.onload = async () => {
         setAppState("preview");
         setIsAnalyzing(true);
         const cells = await analyzeImageRegions(url);
         setPreviewCells(cells);
         setIsAnalyzing(false);
-        // Trigger canvas redraw with new cells
         requestAnimationFrame(() => redrawImage());
       };
       img.src = url;
     };
     reader.readAsDataURL(file);
-  }, []);
-
-  // Fix: analyzeImageRegions needs to be defined before use
-  function analyzeImageRegions(imageDataUrl: string): Promise<CellRegion[]> {
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        const offscreen = document.createElement("canvas");
-        offscreen.width = GRID_SIZE;
-        offscreen.height = GRID_SIZE;
-        const ctx = offscreen.getContext("2d")!;
-        ctx.clearRect(0, 0, GRID_SIZE, GRID_SIZE);
-        ctx.drawImage(img, 0, 0, GRID_SIZE, GRID_SIZE);
-        const pixelData = ctx.getImageData(0, 0, GRID_SIZE, GRID_SIZE);
-        const data = pixelData.data;
-
-        const cells: CellRegion[] = [];
-        for (let row = 0; row < GRID_ROWS; row++) {
-          for (let col = 0; col < GRID_COLS; col++) {
-            const index = row * GRID_COLS + col;
-            const startX = col * CELL_SIZE;
-            const startY = row * CELL_SIZE;
-            const endX = Math.min(startX + CELL_SIZE, GRID_SIZE);
-            const endY = Math.min(startY + CELL_SIZE, GRID_SIZE);
-
-            let minX = endX, minY = endY, maxX = startX, maxY = startY;
-            let hasContent = false;
-
-            for (let y = startY; y < endY; y++) {
-              for (let x = startX; x < endX; x++) {
-                const idx = (y * GRID_SIZE + x) * 4;
-                if (data[idx + 3] > ALPHA_THRESHOLD) {
-                  hasContent = true;
-                  if (x < minX) minX = x;
-                  if (y < minY) minY = y;
-                  if (x > maxX) maxX = x;
-                  if (y > maxY) maxY = y;
-                }
-              }
-            }
-
-            if (!hasContent) {
-              cells.push({ index, hasContent: false, cropX: startX, cropY: startY, cropW: CELL_SIZE, cropH: CELL_SIZE });
-            } else {
-              const PAD = 1;
-              const cropX = Math.max(startX, minX - PAD);
-              const cropY = Math.max(startY, minY - PAD);
-              const cropW = Math.min(endX, maxX + PAD + 1) - cropX;
-              const cropH = Math.min(endY, maxY + PAD + 1) - cropY;
-              cells.push({ index, hasContent: true, cropX, cropY, cropW, cropH });
-            }
-          }
-        }
-        resolve(cells);
-      };
-      img.src = imageDataUrl;
-    });
-  }
+  }, [redrawImage]);
 
   const handleCrop = async () => {
     if (!imageFile || previewCells.length === 0) return;
@@ -353,6 +363,8 @@ export default function Home() {
 
     const formData = new FormData();
     formData.append("image", imageFile);
+    // Send current (possibly adjusted) crop coordinates to API
+    formData.append("cropData", JSON.stringify(previewCells));
 
     try {
       const res = await fetch("/api/crop", { method: "POST", body: formData });
@@ -376,6 +388,7 @@ export default function Home() {
     setPreviewCells([]);
     setResults([]);
     setError(null);
+    setSelectedCell(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
@@ -404,9 +417,176 @@ export default function Home() {
     URL.revokeObjectURL(url);
   };
 
+  // ─── Drag handlers ──────────────────────────────────────────────────────────
+
+  const getCanvasRect = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    return canvas.getBoundingClientRect();
+  }, []);
+
+  const clampCrop = (cropX: number, cropY: number, cropW: number, cropH: number) => {
+    const x = Math.max(0, cropX);
+    const y = Math.max(0, cropY);
+    const r = Math.min(GRID_SIZE, cropX + cropW);
+    const b = Math.min(GRID_SIZE, cropY + cropH);
+    return {
+      cropX: x,
+      cropY: y,
+      cropW: Math.max(1, r - x),
+      cropH: Math.max(1, b - y),
+    };
+  };
+
+  const onHandleMouseDown = useCallback((e: React.MouseEvent, cellIndex: number, handle: HandleType) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setSelectedCell(cellIndex);
+
+    const cell = previewCells[cellIndex];
+    if (!cell || !cell.hasContent) return;
+
+    const canvasRect = getCanvasRect();
+    if (!canvasRect) return;
+
+    dragRef.current = {
+      cellIndex,
+      handle,
+      startMouseX: e.clientX,
+      startMouseY: e.clientY,
+      startCropX: cell.cropX,
+      startCropY: cell.cropY,
+      startCropW: cell.cropW,
+      startCropH: cell.cropH,
+    };
+  }, [previewCells, getCanvasRect]);
+
+  useEffect(() => {
+    const onMouseMove = (e: MouseEvent) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+
+      const canvasRect = getCanvasRect();
+      if (!canvasRect) return;
+
+      const { scale } = canvasMetrics;
+
+      const dx = (e.clientX - drag.startMouseX) / scale;
+      const dy = (e.clientY - drag.startMouseY) / scale;
+
+      let { startCropX: cropX, startCropY: cropY, startCropW: cropW, startCropH: cropH } = drag;
+      const { handle } = drag;
+
+      switch (handle) {
+        case "se":
+          cropW = Math.max(1, drag.startCropW + dx);
+          cropH = Math.max(1, drag.startCropH + dy);
+          break;
+        case "sw":
+          cropX = drag.startCropX + dx;
+          cropW = Math.max(1, drag.startCropW - dx);
+          cropH = Math.max(1, drag.startCropH + dy);
+          break;
+        case "ne":
+          cropW = Math.max(1, drag.startCropW + dx);
+          cropY = drag.startCropY + dy;
+          cropH = Math.max(1, drag.startCropH - dy);
+          break;
+        case "nw":
+          cropX = drag.startCropX + dx;
+          cropY = drag.startCropY + dy;
+          cropW = Math.max(1, drag.startCropW - dx);
+          cropH = Math.max(1, drag.startCropH - dy);
+          break;
+        case "n":
+          cropY = drag.startCropY + dy;
+          cropH = Math.max(1, drag.startCropH - dy);
+          break;
+        case "s":
+          cropH = Math.max(1, drag.startCropH + dy);
+          break;
+        case "e":
+          cropW = Math.max(1, drag.startCropW + dx);
+          break;
+        case "w":
+          cropX = drag.startCropX + dx;
+          cropW = Math.max(1, drag.startCropW - dx);
+          break;
+      }
+
+      const clamped = clampCrop(cropX, cropY, cropW, cropH);
+      const finalX = clamped.cropX;
+      const finalY = clamped.cropY;
+      const finalR = clamped.cropX + clamped.cropW;
+      const finalB = clamped.cropY + clamped.cropH;
+
+      const updated = previewCells.map((c) =>
+        c.index === drag.cellIndex
+          ? { ...c, cropX: finalX, cropY: finalY, cropW: Math.max(1, finalR - finalX), cropH: Math.max(1, finalB - finalY) }
+          : c
+      );
+
+      setPreviewCells(updated);
+    };
+
+    const onMouseUp = () => {
+      if (dragRef.current) {
+        dragRef.current = null;
+        // Redraw canvas and cell previews after drag
+        setTimeout(() => {
+          redrawImage();
+          renderCellPreviews();
+        }, 0);
+      }
+    };
+
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [previewCells, getCanvasRect, redrawImage, renderCellPreviews, canvasMetrics]);
+
+  // ─── Compute handle positions ───────────────────────────────────────────────
+
   const activePreview = previewCells.filter((c) => c.hasContent);
   const activeResults = results.filter((r) => r.hasContent);
   const displayCells = appState === "done" ? results : previewCells;
+  const { scale } = canvasMetrics;
+
+  // Handle positions in display-pixel space
+  const handlePositions = displayCells.flatMap((cell) => {
+    if (!cell.hasContent) return [];
+    const px = cell.cropX * scale;
+    const py = cell.cropY * scale;
+    const pw = cell.cropW * scale;
+    const ph = cell.cropH * scale;
+    const hs = HANDLE_SIZE;
+    return [
+      { cellIndex: cell.index, handle: "nw" as HandleType, x: px - hs / 2, y: py - hs / 2 },
+      { cellIndex: cell.index, handle: "n"  as HandleType, x: px + pw / 2 - hs / 2, y: py - hs / 2 },
+      { cellIndex: cell.index, handle: "ne" as HandleType, x: px + pw - hs / 2, y: py - hs / 2 },
+      { cellIndex: cell.index, handle: "w"  as HandleType, x: px - hs / 2, y: py + ph / 2 - hs / 2 },
+      { cellIndex: cell.index, handle: "e"  as HandleType, x: px + pw - hs / 2, y: py + ph / 2 - hs / 2 },
+      { cellIndex: cell.index, handle: "sw" as HandleType, x: px - hs / 2, y: py + ph - hs / 2 },
+      { cellIndex: cell.index, handle: "s"  as HandleType, x: px + pw / 2 - hs / 2, y: py + ph - hs / 2 },
+      { cellIndex: cell.index, handle: "se" as HandleType, x: px + pw - hs / 2, y: py + ph - hs / 2 },
+    ];
+  });
+
+  const getHandleCursor = (h: HandleType) => {
+    const map: Record<HandleType, string> = {
+      nw: "nw-resize", se: "nw-resize",
+      ne: "ne-resize", sw: "ne-resize",
+      n: "n-resize", s: "n-resize",
+      e: "e-resize", w: "e-resize",
+    };
+    return map[h];
+  };
+
+  const handleColor = (cellIndex: number) =>
+    cellIndex === selectedCell ? "#fb923c" : "#f97316";
 
   return (
     <div
@@ -639,6 +819,11 @@ export default function Home() {
                     橙色线 = 待裁切区域
                   </span>
                 )}
+                {appState === "preview" && (
+                  <span style={{ fontSize: 11, color: "var(--accent)", background: "var(--accent-dim)", padding: "2px 8px", borderRadius: 10 }}>
+                    拖动边角调整区域
+                  </span>
+                )}
               </div>
 
               <div
@@ -650,13 +835,105 @@ export default function Home() {
                   boxShadow: "0 0 0 1px rgba(255,255,255,0.03), 0 20px 50px rgba(0,0,0,0.5)",
                   display: "flex",
                   justifyContent: "center",
+                  position: "relative",
                 }}
               >
-                <canvas ref={canvasRef} style={{ display: "block" }} />
+                <canvas
+                  ref={canvasRef}
+                  style={{ display: "block" }}
+                  onClick={(e) => {
+                    // Deselect on canvas click
+                    const rect = canvasRef.current?.getBoundingClientRect();
+                    if (!rect) return;
+                    const x = e.clientX - rect.left;
+                    const y = e.clientY - rect.top;
+                    // Check if click is inside any cell
+                    let hit = false;
+                    displayCells.forEach((cell) => {
+                      if (!cell.hasContent) return;
+                      const px = cell.cropX * scale;
+                      const py = cell.cropY * scale;
+                      const pw = cell.cropW * scale;
+                      const ph = cell.cropH * scale;
+                      if (x >= px && x <= px + pw && y >= py && y <= py + ph) {
+                        setSelectedCell(cell.index);
+                        hit = true;
+                      }
+                    });
+                    if (!hit) setSelectedCell(null);
+                  }}
+                />
+
+                {/* Handle overlay — only in preview state */}
+                {appState === "preview" && (
+                  <div
+                    ref={canvasWrapperRef}
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      pointerEvents: "none",
+                    }}
+                  >
+                    {handlePositions.map(({ cellIndex, handle, x, y }) => (
+                      <div
+                        key={`${cellIndex}-${handle}`}
+                        onMouseDown={(e) => onHandleMouseDown(e, cellIndex, handle)}
+                        style={{
+                          position: "absolute",
+                          left: x,
+                          top: y,
+                          width: HANDLE_SIZE,
+                          height: HANDLE_SIZE,
+                          background: handleColor(cellIndex),
+                          border: "2px solid rgba(255,255,255,0.9)",
+                          borderRadius: handle === "n" || handle === "s" ? "50%" : handle === "w" || handle === "e" ? "50%" : "3px",
+                          cursor: getHandleCursor(handle),
+                          pointerEvents: "all",
+                          boxShadow: "0 1px 4px rgba(0,0,0,0.5)",
+                          transition: "transform 0.1s ease",
+                          zIndex: cellIndex === selectedCell ? 10 : 5,
+                        }}
+                        onMouseEnter={(e) => {
+                          (e.currentTarget as HTMLDivElement).style.transform = "scale(1.3)";
+                        }}
+                        onMouseLeave={(e) => {
+                          (e.currentTarget as HTMLDivElement).style.transform = "scale(1)";
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
+
+              {/* Selected cell info */}
+              {appState === "preview" && selectedCell !== null && previewCells[selectedCell]?.hasContent && (
+                <div style={{
+                  display: "flex", alignItems: "center", gap: 8,
+                  padding: "6px 14px", borderRadius: 12,
+                  background: "var(--bg-elevated)", border: "1px solid var(--border-default)",
+                  fontSize: 12, color: "var(--text-secondary)",
+                }}>
+                  <span style={{ color: "var(--accent)", fontWeight: 600 }}>#{selectedCell + 1}</span>
+                  <span>
+                    {previewCells[selectedCell].cropW} × {previewCells[selectedCell].cropH} px
+                  </span>
+                  <span style={{ color: "var(--text-muted)" }}>
+                    ({previewCells[selectedCell].cropX}, {previewCells[selectedCell].cropY})
+                  </span>
+                  <button
+                    onClick={() => setSelectedCell(null)}
+                    style={{
+                      background: "none", border: "none", color: "var(--text-muted)",
+                      cursor: "pointer", fontSize: 16, lineHeight: 1, padding: "0 0 0 4px",
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* 2. Crop region previews — shown after analysis */}
+            {/* 2. Crop region previews */}
             {displayCells.length > 0 && (
               <div
                 className="animate-slide-up"
@@ -680,7 +957,6 @@ export default function Home() {
                   </span>
                 </div>
 
-                {/* Horizontal row of enlarged crop previews */}
                 <div
                   style={{
                     display: "flex",
@@ -696,7 +972,6 @@ export default function Home() {
                     <div key={idx} data-cell={idx} />
                   ))}
                 </div>
-
               </div>
             )}
 
@@ -708,6 +983,7 @@ export default function Home() {
                   display: "flex", alignItems: "center", justifyContent: "center",
                   background: "rgba(12,10,20,0.75)", backdropFilter: "blur(4px)",
                   borderRadius: 14,
+                  zIndex: 20,
                 }}
               >
                 <div style={{ textAlign: "center" }}>
@@ -836,10 +1112,13 @@ export default function Home() {
                         position: "relative",
                       }}
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
+                      <NextImage
                         src={cell.imageData}
                         alt={`Emoji ${idx + 1}`}
+                        width={cell.cropW}
+                        height={cell.cropH}
+                        unoptimized
+                        sizes="(max-width: 768px) 42vw, 180px"
                         style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }}
                         draggable={false}
                       />
