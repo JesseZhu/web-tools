@@ -4,11 +4,13 @@ import { useState } from "react";
 import GridCrop from "./components/GridCrop";
 import BatchResize from "./components/BatchResize";
 import QrCode from "./components/QrCode";
+import Watermark from "./components/Watermark";
+import BackgroundRemoval from "./components/BackgroundRemoval";
 
-type Tab = "grid" | "resize" | "qrcode";
+type Tab = "grid" | "resize" | "qrcode" | "watermark" | "bgre";
 
 export default function Home() {
-  const [activeTab, setActiveTab] = useState<Tab>("qrcode");
+  const [activeTab, setActiveTab] = useState<Tab>("bgre");
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode; desc: string }[] = [
     {
@@ -49,6 +51,29 @@ export default function Home() {
           <rect x="18" y="14" width="3" height="3" />
           <rect x="14" y="18" width="3" height="3" />
           <rect x="18" y="18" width="3" height="3" />
+        </svg>
+      ),
+    },
+    {
+      id: "watermark",
+      label: "图片水印",
+      desc: "添加水印",
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M12 2L2 7l10 5 10-5-10-5z" />
+          <path d="M2 17l10 5 10-5" />
+          <path d="M2 12l10 5 10-5" />
+        </svg>
+      ),
+    },
+    {
+      id: "bgre",
+      label: "抠图去背景",
+      desc: "AI 抠图",
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M8 12h8M12 8v8" />
         </svg>
       ),
     },
@@ -109,7 +134,7 @@ export default function Home() {
               图片处理工具
             </h1>
             <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 1 }}>
-              九宫格裁切 · 批量缩放 · 二维码生成
+              九宫格裁切 · 批量缩放 · 二维码生成 · 图片水印 · 抠图去背景
             </p>
           </div>
         </div>
@@ -167,7 +192,7 @@ export default function Home() {
       </header>
 
       {/* Active tab content */}
-      {activeTab === "grid" ? <GridCrop /> : activeTab === "resize" ? <BatchResize /> : <QrCode />}
+      {activeTab === "grid" ? <GridCrop /> : activeTab === "resize" ? <BatchResize /> : activeTab === "qrcode" ? <QrCode /> : activeTab === "watermark" ? <Watermark /> : <BackgroundRemoval />}
 
       <footer
         style={{
@@ -179,7 +204,7 @@ export default function Home() {
           marginTop: "auto",
         }}
       >
-        图片处理在本地完成，仅上传图片用于处理
+        图片处理在本地完成，仅上传图片用于处理（抠图除外）
       </footer>
     </div>
   );

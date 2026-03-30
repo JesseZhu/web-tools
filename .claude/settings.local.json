@@ -23,7 +23,9 @@
       "Bash(npm init:*)",
       "Bash(npm root:*)",
       "Bash(claude mcp:*)",
-      "mcp__n8n-mcp__n8n_get_workflow"
+      "mcp__n8n-mcp__n8n_get_workflow",
+      "WebFetch(domain:tools.ai6666.com)",
+      "WebFetch(domain:www.npmjs.com)"
     ]
   }
 }
