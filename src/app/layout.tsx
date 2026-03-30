@@ -15,8 +15,8 @@ const fraunces = Fraunces({
 });
 
 export const metadata: Metadata = {
-  title: "Crop Picture — 九宫格表情包裁切工具",
-  description: "上传九宫格表情包图片，自动裁切出每一格的表情包内容",
+  title: "图片处理工具 — 九宫格裁切 & 批量缩放",
+  description: "九宫格表情包裁切 · 批量图片缩放处理",
 };
 
 export default function RootLayout({
