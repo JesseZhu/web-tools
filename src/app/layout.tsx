@@ -15,8 +15,8 @@ const fraunces = Fraunces({
 });
 
 export const metadata: Metadata = {
-  title: "图片处理工具 — 九宫格裁切 & 批量缩放",
-  description: "九宫格表情包裁切 · 批量图片缩放处理",
+  title: "Web Tools — 图片处理 & 二维码生成",
+  description: "九宫格裁切 · 批量缩放 · 二维码生成",
 };
 
 export default function RootLayout({

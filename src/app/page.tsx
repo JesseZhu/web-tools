@@ -3,11 +3,12 @@
 import { useState } from "react";
 import GridCrop from "./components/GridCrop";
 import BatchResize from "./components/BatchResize";
+import QrCode from "./components/QrCode";
 
-type Tab = "grid" | "resize";
+type Tab = "grid" | "resize" | "qrcode";
 
 export default function Home() {
-  const [activeTab, setActiveTab] = useState<Tab>("grid");
+  const [activeTab, setActiveTab] = useState<Tab>("qrcode");
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode; desc: string }[] = [
     {
@@ -32,6 +33,22 @@ export default function Home() {
           <polyline points="23,4 23,10 17,10" />
           <polyline points="1,20 1,14 7,14" />
           <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+        </svg>
+      ),
+    },
+    {
+      id: "qrcode",
+      label: "二维码",
+      desc: "生成二维码",
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <rect x="3" y="3" width="7" height="7" />
+          <rect x="14" y="3" width="7" height="7" />
+          <rect x="3" y="14" width="7" height="7" />
+          <rect x="14" y="14" width="3" height="3" />
+          <rect x="18" y="14" width="3" height="3" />
+          <rect x="14" y="18" width="3" height="3" />
+          <rect x="18" y="18" width="3" height="3" />
         </svg>
       ),
     },
@@ -92,7 +109,7 @@ export default function Home() {
               图片处理工具
             </h1>
             <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 1 }}>
-              九宫格裁切 · 批量缩放
+              九宫格裁切 · 批量缩放 · 二维码生成
             </p>
           </div>
         </div>
@@ -150,7 +167,7 @@ export default function Home() {
       </header>
 
       {/* Active tab content */}
-      {activeTab === "grid" ? <GridCrop /> : <BatchResize />}
+      {activeTab === "grid" ? <GridCrop /> : activeTab === "resize" ? <BatchResize /> : <QrCode />}
 
       <footer
         style={{
