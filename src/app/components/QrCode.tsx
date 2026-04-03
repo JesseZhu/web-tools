@@ -10,16 +10,27 @@ export default function QrCode() {
   const [size, setSize] = useState<QrSize>(256);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [darkColor, setDarkColor] = useState("#000000");
+  const [lightColor, setLightColor] = useState("#FFFFFF");
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [isMobile, setIsMobile] = useState(false);
 
-  const generate = useCallback(async (input: string, s: QrSize) => {
+  useEffect(() => {
+    const checkMobile = () => setIsMobile(window.innerWidth < 768);
+    checkMobile();
+    window.addEventListener("resize", checkMobile);
+    return () => window.removeEventListener("resize", checkMobile);
+  }, []);
+
+  const generate = useCallback(async (input: string, s: QrSize, dark: string, light: string) => {
     if (!input.trim()) {
       setQrDataUrl(null);
       return;
     }
     setLoading(true);
     try {
-      const res = await fetch(`/api/qrcode?text=${encodeURIComponent(input)}&size=${s}`);
+      const params = new URLSearchParams({ text: input, size: String(s), darkColor: dark, lightColor: light });
+      const res = await fetch(`/api/qrcode?${params}`);
       if (!res.ok) throw new Error("Failed");
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -34,12 +45,12 @@ export default function QrCode() {
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
-      generate(text, size);
+      generate(text, size, darkColor, lightColor);
     }, 300);
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [text, size, generate]);
+  }, [text, size, darkColor, lightColor, generate]);
 
   const download = () => {
     if (!qrDataUrl) return;
@@ -57,7 +68,7 @@ export default function QrCode() {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        padding: "40px 20px",
+        padding: isMobile ? "16px" : "40px 20px",
       }}
     >
       <div
@@ -65,18 +76,18 @@ export default function QrCode() {
         style={{
           width: "100%",
           maxWidth: 520,
-          padding: 40,
-          borderRadius: 20,
+          padding: isMobile ? 20 : 40,
+          borderRadius: isMobile ? 16 : 20,
           display: "flex",
           flexDirection: "column",
-          gap: 32,
+          gap: isMobile ? 20 : 32,
         }}
       >
         {/* Title */}
         <div>
           <h2
             style={{
-              fontSize: 20,
+              fontSize: isMobile ? 18 : 20,
               fontWeight: 700,
               color: "var(--text-primary)",
               fontFamily: "var(--font-fraunces), serif",
@@ -125,7 +136,7 @@ export default function QrCode() {
           >
             尺寸
           </label>
-          <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ display: "flex", gap: isMobile ? 6 : 8 }}>
             {QR_SIZES.map((s) => (
               <button
                 key={s}
@@ -138,7 +149,7 @@ export default function QrCode() {
                   borderColor: size === s ? "var(--accent)" : "var(--border-subtle)",
                   background: size === s ? "var(--accent-dim)" : "transparent",
                   color: size === s ? "var(--accent)" : "var(--text-secondary)",
-                  fontSize: 13,
+                  fontSize: isMobile ? 11 : 13,
                   fontWeight: size === s ? 600 : 400,
                   cursor: "pointer",
                   transition: "all 0.15s",
@@ -150,17 +161,79 @@ export default function QrCode() {
           </div>
         </div>
 
+        {/* Color pickers */}
+        <div style={{ display: "flex", gap: isMobile ? 12 : 20, flexDirection: isMobile ? "column" : "row" }}>
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 8 }}>
+            <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text-secondary)" }}>
+              前景色
+            </label>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <input
+                type="color"
+                value={darkColor}
+                onChange={(e) => setDarkColor(e.target.value)}
+                style={{ width: 40, height: 40, borderRadius: 8, border: "1px solid var(--border-subtle)", cursor: "pointer", background: "none", padding: 2 }}
+              />
+              <input
+                type="text"
+                value={darkColor}
+                onChange={(e) => setDarkColor(e.target.value)}
+                style={{
+                  flex: 1,
+                  padding: "8px 12px",
+                  borderRadius: 8,
+                  border: "1px solid var(--border-subtle)",
+                  background: "var(--bg-surface)",
+                  color: "var(--text-primary)",
+                  fontSize: 13,
+                  fontFamily: "monospace",
+                  outline: "none",
+                }}
+              />
+            </div>
+          </div>
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 8 }}>
+            <label style={{ fontSize: 13, fontWeight: 600, color: "var(--text-secondary)" }}>
+              背景色
+            </label>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <input
+                type="color"
+                value={lightColor}
+                onChange={(e) => setLightColor(e.target.value)}
+                style={{ width: 40, height: 40, borderRadius: 8, border: "1px solid var(--border-subtle)", cursor: "pointer", background: "none", padding: 2 }}
+              />
+              <input
+                type="text"
+                value={lightColor}
+                onChange={(e) => setLightColor(e.target.value)}
+                style={{
+                  flex: 1,
+                  padding: "8px 12px",
+                  borderRadius: 8,
+                  border: "1px solid var(--border-subtle)",
+                  background: "var(--bg-surface)",
+                  color: "var(--text-primary)",
+                  fontSize: 13,
+                  fontFamily: "monospace",
+                  outline: "none",
+                }}
+              />
+            </div>
+          </div>
+        </div>
+
         {/* QR Preview */}
         <div
           style={{
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            minHeight: 280,
+            minHeight: isMobile ? 200 : 280,
             borderRadius: 16,
             background: "var(--bg-surface)",
             border: "1px solid var(--border-subtle)",
-            padding: 20,
+            padding: isMobile ? 12 : 20,
           }}
         >
           {loading ? (

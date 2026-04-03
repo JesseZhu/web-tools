@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 
 type ModelSize = "isnet" | "isnet_fp16" | "isnet_quint8";
 
@@ -20,7 +20,15 @@ export default function BackgroundRemoval() {
   const [progressText, setProgressText] = useState("");
   const [error, setError] = useState("");
   const [modelSize, setModelSize] = useState<ModelSize>("isnet");
+  const [isMobile, setIsMobile] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const checkMobile = () => setIsMobile(window.innerWidth < 768);
+    checkMobile();
+    window.addEventListener("resize", checkMobile);
+    return () => window.removeEventListener("resize", checkMobile);
+  }, []);
 
   const handleFile = useCallback((file: File) => {
     const url = URL.createObjectURL(file);
@@ -167,13 +175,13 @@ export default function BackgroundRemoval() {
   return (
     <div
       className="animate-fade-in"
-      style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: "40px 20px" }}
+      style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: isMobile ? "16px" : "40px 20px" }}
     >
-      <div className="glass" style={{ width: "100%", maxWidth: 1020, padding: 40, borderRadius: 20, display: "flex", flexDirection: "column", gap: 28 }}>
+      <div className="glass" style={{ width: "100%", maxWidth: 1020, padding: isMobile ? 20 : 40, borderRadius: isMobile ? 16 : 20, display: "flex", flexDirection: "column", gap: isMobile ? 20 : 28 }}>
 
         {/* Title */}
         <div>
-          <h2 style={{ fontSize: 20, fontWeight: 700, color: "var(--text-primary)", fontFamily: "var(--font-fraunces), serif" }}>
+          <h2 style={{ fontSize: isMobile ? 18 : 20, fontWeight: 700, color: "var(--text-primary)", fontFamily: "var(--font-fraunces), serif" }}>
             抠图去背景
           </h2>
           <p style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 4 }}>
@@ -189,8 +197,8 @@ export default function BackgroundRemoval() {
             onClick={() => fileRef.current?.click()}
             style={{
               border: "2px dashed var(--border-subtle)",
-              borderRadius: 16,
-              padding: "48px 20px",
+              borderRadius: isMobile ? 12 : 16,
+              padding: isMobile ? "32px 16px" : "48px 20px",
               textAlign: "center",
               cursor: "pointer",
               color: "var(--text-muted)",
@@ -214,7 +222,7 @@ export default function BackgroundRemoval() {
         {imageSrc && (
           <>
             {/* Preview panels */}
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
+            <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: isMobile ? 16 : 20 }}>
               <PreviewPanel
                 src={imageSrc}
                 label="原图"
@@ -229,7 +237,7 @@ export default function BackgroundRemoval() {
             {/* Model size selector */}
             <div>
               <span style={sectionLabel}>模型精度</span>
-              <div style={{ display: "flex", gap: 6 }}>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {MODEL_OPTIONS.map((m) => (
                   <button
                     key={m.id}
@@ -268,7 +276,7 @@ export default function BackgroundRemoval() {
             )}
 
             {/* Actions */}
-            <div style={{ display: "flex", gap: 10 }}>
+            <div style={{ display: "flex", gap: isMobile ? 8 : 10, flexDirection: isMobile ? "column" : "row" }}>
               <button
                 className="btn-primary"
                 onClick={handleRemove}

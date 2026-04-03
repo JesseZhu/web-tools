@@ -1,16 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import GridCrop from "./components/GridCrop";
 import BatchResize from "./components/BatchResize";
 import QrCode from "./components/QrCode";
 import Watermark from "./components/Watermark";
 import BackgroundRemoval from "./components/BackgroundRemoval";
+import JsonFormat from "./components/JsonFormat";
 
-type Tab = "grid" | "resize" | "qrcode" | "watermark" | "bgre";
+type Tab = "grid" | "resize" | "qrcode" | "watermark" | "bgre" | "json";
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState<Tab>("bgre");
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    const checkMobile = () => setIsMobile(window.innerWidth < 768);
+    checkMobile();
+    window.addEventListener("resize", checkMobile);
+    return () => window.removeEventListener("resize", checkMobile);
+  }, []);
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode; desc: string }[] = [
     {
@@ -77,6 +86,16 @@ export default function Home() {
         </svg>
       ),
     },
+    {
+      id: "json",
+      label: "JSON 格式化",
+      desc: "格式化校验",
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M4 6h16M4 12h16M4 18h12" />
+        </svg>
+      ),
+    },
   ];
 
   return (
@@ -96,10 +115,12 @@ export default function Home() {
       <header
         className="animate-fade-in"
         style={{
-          padding: "20px 40px",
+          padding: isMobile ? "16px" : "20px 40px",
           display: "flex",
-          alignItems: "center",
+          flexDirection: isMobile ? "column" : "row",
+          alignItems: isMobile ? "flex-start" : "center",
           justifyContent: "space-between",
+          gap: isMobile ? 16 : 0,
           borderBottom: "1px solid var(--border-subtle)",
         }}
       >
@@ -124,7 +145,7 @@ export default function Home() {
           <div>
             <h1
               style={{
-                fontSize: 18,
+                fontSize: isMobile ? 16 : 18,
                 fontWeight: 700,
                 color: "var(--text-primary)",
                 letterSpacing: "-0.02em",
@@ -133,9 +154,11 @@ export default function Home() {
             >
               图片处理工具
             </h1>
-            <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 1 }}>
-              九宫格裁切 · 批量缩放 · 二维码生成 · 图片水印 · 抠图去背景
-            </p>
+            {!isMobile && (
+              <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 1 }}>
+                九宫格裁切 · 批量缩放 · 二维码生成 · 图片水印 · 抠图去背景 · JSON 格式化
+              </p>
+            )}
           </div>
         </div>
 
@@ -148,6 +171,10 @@ export default function Home() {
             borderRadius: 12,
             background: "var(--bg-surface)",
             border: "1px solid var(--border-subtle)",
+            overflowX: "auto",
+            maxWidth: isMobile ? "100%" : "none",
+            scrollbarWidth: "none",
+            msOverflowStyle: "none",
           }}
         >
           {tabs.map((tab) => {
@@ -159,32 +186,36 @@ export default function Home() {
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 8,
-                  padding: "8px 18px",
+                  gap: isMobile ? 6 : 8,
+                  padding: isMobile ? "8px 12px" : "8px 18px",
                   borderRadius: 9,
                   border: "none",
                   cursor: "pointer",
-                  fontSize: 13,
+                  fontSize: isMobile ? 12 : 13,
                   fontWeight: active ? 600 : 500,
                   background: active ? "var(--bg-elevated)" : "transparent",
                   color: active ? "var(--text-primary)" : "var(--text-secondary)",
                   transition: "all 0.2s ease",
                   boxShadow: active ? "0 1px 3px rgba(0,0,0,0.3)" : "none",
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
                 }}
               >
                 <span style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}>
                   {tab.icon}
                 </span>
                 {tab.label}
-                <span
-                  style={{
-                    fontSize: 10,
-                    color: active ? "var(--accent)" : "var(--text-muted)",
-                    opacity: active ? 0.8 : 0.6,
-                  }}
-                >
-                  {tab.desc}
-                </span>
+                {!isMobile && (
+                  <span
+                    style={{
+                      fontSize: 10,
+                      color: active ? "var(--accent)" : "var(--text-muted)",
+                      opacity: active ? 0.8 : 0.6,
+                    }}
+                  >
+                    {tab.desc}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -192,14 +223,14 @@ export default function Home() {
       </header>
 
       {/* Active tab content */}
-      {activeTab === "grid" ? <GridCrop /> : activeTab === "resize" ? <BatchResize /> : activeTab === "qrcode" ? <QrCode /> : activeTab === "watermark" ? <Watermark /> : <BackgroundRemoval />}
+      {activeTab === "grid" ? <GridCrop /> : activeTab === "resize" ? <BatchResize /> : activeTab === "qrcode" ? <QrCode /> : activeTab === "watermark" ? <Watermark /> : activeTab === "json" ? <JsonFormat /> : <BackgroundRemoval />}
 
       <footer
         style={{
-          padding: "16px 40px",
+          padding: isMobile ? "12px 16px" : "16px 40px",
           borderTop: "1px solid var(--border-subtle)",
           textAlign: "center",
-          fontSize: 12,
+          fontSize: isMobile ? 11 : 12,
           color: "var(--text-muted)",
           marginTop: "auto",
         }}

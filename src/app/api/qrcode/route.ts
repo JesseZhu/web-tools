@@ -5,6 +5,8 @@ import sharp from "sharp";
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const text = searchParams.get("text") || "";
+  const darkColor = searchParams.get("darkColor") || "#000000";
+  const lightColor = searchParams.get("lightColor") || "#FFFFFF";
 
   if (!text) {
     return NextResponse.json({ error: "text is required" }, { status: 400 });
@@ -17,8 +19,8 @@ export async function GET(request: NextRequest) {
       width: 512,
       margin: 2,
       color: {
-        dark: "#000000",
-        light: "#FFFFFF",
+        dark: darkColor,
+        light: lightColor,
       },
     });
 

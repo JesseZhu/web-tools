@@ -49,54 +49,62 @@ export async function POST(request: NextRequest) {
     const imgWidth = info.width;
     const imgHeight = info.height;
 
-    const requestedGridSize = gridSizeStr ? normalizeGridSize(Number(gridSizeStr)) : null;
+    const requestedGridSize = gridSizeStr
+      ? normalizeGridSize(Number(gridSizeStr))
+      : null;
     const detected = detectCellRegions(
       rgbaBuffer,
       imgWidth,
       imgHeight,
-      (requestedGridSize ?? "auto") as GridMode
+      (requestedGridSize ?? "auto") as GridMode,
     );
-    const resolvedGridSize: SupportedGridSize = requestedGridSize ?? detected.gridSize;
+    const resolvedGridSize: SupportedGridSize =
+      requestedGridSize ?? detected.gridSize;
 
     const cells: CellResult[] = [];
 
     for (let index = 0; index < resolvedGridSize * resolvedGridSize; index++) {
+      // Use client-provided crop coordinates if available
+      const clientCell = clientCropData?.find((c) => c.index === index);
+      let hasContent = clientCell?.hasContent ?? false;
 
-        // Use client-provided crop coordinates if available
-        const clientCell = clientCropData?.find((c) => c.index === index);
-        let hasContent = clientCell?.hasContent ?? false;
+      let cropX: number, cropY: number, cropW: number, cropH: number;
+      let imageData = "";
 
-        let cropX: number, cropY: number, cropW: number, cropH: number;
-        let imageData = "";
+      if (clientCell && clientCell.hasContent) {
+        cropX = Math.max(
+          0,
+          Math.min(imgWidth - 1, Math.round(clientCell.cropX)),
+        );
+        cropY = Math.max(
+          0,
+          Math.min(imgHeight - 1, Math.round(clientCell.cropY)),
+        );
+        const maxWidth = imgWidth - cropX;
+        const maxHeight = imgHeight - cropY;
+        cropW = Math.max(1, Math.min(maxWidth, Math.round(clientCell.cropW)));
+        cropH = Math.max(1, Math.min(maxHeight, Math.round(clientCell.cropH)));
+        hasContent = true;
+      } else {
+        const detectedCell = detected.cells[index];
+        cropX = detectedCell.cropX;
+        cropY = detectedCell.cropY;
+        cropW = detectedCell.cropW;
+        cropH = detectedCell.cropH;
+        hasContent = detectedCell.hasContent;
+      }
 
-        if (clientCell && clientCell.hasContent) {
-          cropX = Math.max(0, Math.min(imgWidth - 1, Math.round(clientCell.cropX)));
-          cropY = Math.max(0, Math.min(imgHeight - 1, Math.round(clientCell.cropY)));
-          const maxWidth = imgWidth - cropX;
-          const maxHeight = imgHeight - cropY;
-          cropW = Math.max(1, Math.min(maxWidth, Math.round(clientCell.cropW)));
-          cropH = Math.max(1, Math.min(maxHeight, Math.round(clientCell.cropH)));
-          hasContent = true;
-        } else {
-          const detectedCell = detected.cells[index];
-          cropX = detectedCell.cropX;
-          cropY = detectedCell.cropY;
-          cropW = detectedCell.cropW;
-          cropH = detectedCell.cropH;
-          hasContent = detectedCell.hasContent;
-        }
+      if (hasContent) {
+        const croppedBuffer = await sharp(rgbaBuffer, {
+          raw: { width: imgWidth, height: imgHeight, channels: 4 },
+        })
+          .extract({ left: cropX, top: cropY, width: cropW, height: cropH })
+          .png()
+          .toBuffer();
+        imageData = `data:image/png;base64,${croppedBuffer.toString("base64")}`;
+      }
 
-        if (hasContent) {
-          const croppedBuffer = await sharp(rgbaBuffer, {
-            raw: { width: imgWidth, height: imgHeight, channels: 4 },
-          })
-            .extract({ left: cropX, top: cropY, width: cropW, height: cropH })
-            .png()
-            .toBuffer();
-          imageData = `data:image/png;base64,${croppedBuffer.toString("base64")}`;
-        }
-
-        cells.push({ index, hasContent, cropX, cropY, cropW, cropH, imageData });
+      cells.push({ index, hasContent, cropX, cropY, cropW, cropH, imageData });
     }
 
     return NextResponse.json({ cells, gridSize: resolvedGridSize });
@@ -104,7 +112,7 @@ export async function POST(request: NextRequest) {
     console.error("Crop error:", error);
     return NextResponse.json(
       { error: "图片处理失败，请确保上传的是有效图片" },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

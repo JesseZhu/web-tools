@@ -19,9 +19,17 @@ export default function Watermark() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    const checkMobile = () => setIsMobile(window.innerWidth < 768);
+    checkMobile();
+    window.addEventListener("resize", checkMobile);
+    return () => window.removeEventListener("resize", checkMobile);
+  }, []);
 
   // Draw watermark preview on canvas
   const drawPreview = useCallback(() => {
@@ -166,13 +174,13 @@ export default function Watermark() {
   return (
     <div
       className="animate-fade-in"
-      style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: "40px 20px" }}
+      style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: isMobile ? "16px" : "40px 20px" }}
     >
-      <div className="glass" style={{ width: "100%", maxWidth: 860, padding: 40, borderRadius: 20, display: "flex", flexDirection: "column", gap: 28 }}>
+      <div className="glass" style={{ width: "100%", maxWidth: 860, padding: isMobile ? 20 : 40, borderRadius: isMobile ? 16 : 20, display: "flex", flexDirection: "column", gap: isMobile ? 20 : 28 }}>
 
         {/* Title */}
         <div>
-          <h2 style={{ fontSize: 20, fontWeight: 700, color: "var(--text-primary)", fontFamily: "var(--font-fraunces), serif" }}>
+          <h2 style={{ fontSize: isMobile ? 18 : 20, fontWeight: 700, color: "var(--text-primary)", fontFamily: "var(--font-fraunces), serif" }}>
             图片水印
           </h2>
           <p style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 4 }}>
@@ -180,7 +188,7 @@ export default function Watermark() {
           </p>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 32 }}>
+        <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: isMobile ? 20 : 32 }}>
 
           {/* Left: upload & preview */}
           <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -193,8 +201,8 @@ export default function Watermark() {
                   onClick={() => fileRef.current?.click()}
                   style={{
                     border: "2px dashed var(--border-subtle)",
-                    borderRadius: 16,
-                    padding: "40px 20px",
+                    borderRadius: isMobile ? 12 : 16,
+                    padding: isMobile ? "24px 16px" : "40px 20px",
                     textAlign: "center",
                     cursor: "pointer",
                     color: "var(--text-muted)",

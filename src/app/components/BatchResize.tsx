@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 
 interface ResizedImage {
   id: string;
@@ -41,13 +41,8 @@ async function resizeImage(
       ctx.drawImage(img, 0, 0, newWidth, newHeight);
       URL.revokeObjectURL(url);
 
-      let mimeType = "image/png";
-      let quality = 0.92;
-      if (file.type === "image/jpeg" || file.type === "image/jpg") {
-        mimeType = "image/jpeg";
-      } else if (file.type === "image/webp") {
-        mimeType = "image/webp";
-      }
+      const mimeType = file.type === "image/jpeg" || file.type === "image/jpg" ? "image/jpeg" : file.type === "image/webp" ? "image/webp" : "image/png";
+      const quality = 0.92;
 
       const dataUrl = canvas.toDataURL(mimeType, quality);
       const name = file.name.replace(/\.[^.]+$/, "");
@@ -109,7 +104,15 @@ export default function BatchResize() {
   const [results, setResults] = useState<ResizedImage[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isMobile, setIsMobile] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const checkMobile = () => setIsMobile(window.innerWidth < 768);
+    checkMobile();
+    window.addEventListener("resize", checkMobile);
+    return () => window.removeEventListener("resize", checkMobile);
+  }, []);
 
   const processFiles = useCallback(async (files: FileList | File[]) => {
     const imageFiles = Array.from(files).filter((f) => f.type.startsWith("image/"));
@@ -226,16 +229,16 @@ export default function BatchResize() {
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          padding: "40px 24px",
-          gap: 32,
+          padding: isMobile ? "16px" : "40px 24px",
+          gap: isMobile ? 20 : 32,
         }}
       >
         {/* Upload zone */}
         <div className="animate-slide-up" style={{ width: "100%", maxWidth: 680 }}>
-          <div style={{ textAlign: "center", marginBottom: 28 }}>
+          <div style={{ textAlign: "center", marginBottom: isMobile ? 20 : 28 }}>
             <h2
               style={{
-                fontSize: 30,
+                fontSize: isMobile ? 24 : 30,
                 fontWeight: 700,
                 color: "var(--text-primary)",
                 letterSpacing: "-0.03em",
@@ -246,7 +249,7 @@ export default function BatchResize() {
               批量
               <span className="text-gradient">缩放</span>图片
             </h2>
-            <p style={{ color: "var(--text-secondary)", fontSize: 15 }}>
+            <p style={{ color: "var(--text-secondary)", fontSize: isMobile ? 13 : 15 }}>
               一键缩小图片尺寸，保持画质，适合批量导出小尺寸素材
             </p>
           </div>
@@ -314,8 +317,8 @@ export default function BatchResize() {
             onClick={() => fileInputRef.current?.click()}
             style={{
               border: `2px dashed ${isDragOver ? "var(--accent)" : "var(--border-default)"}`,
-              borderRadius: 20,
-              padding: "48px 32px",
+              borderRadius: isMobile ? 16 : 20,
+              padding: isMobile ? "32px 20px" : "48px 32px",
               textAlign: "center",
               cursor: "pointer",
               background: isDragOver ? "var(--cell-active)" : "var(--bg-surface)",
@@ -435,9 +438,11 @@ export default function BatchResize() {
             <div
               style={{
                 display: "flex",
-                alignItems: "center",
+                flexDirection: isMobile ? "column" : "row",
+                alignItems: isMobile ? "stretch" : "center",
                 justifyContent: "space-between",
                 marginBottom: 14,
+                gap: isMobile ? 12 : 0,
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -517,8 +522,8 @@ export default function BatchResize() {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))",
-                gap: 10,
+                gridTemplateColumns: `repeat(auto-fill, minmax(${isMobile ? 150 : 200}px, 1fr))`,
+                gap: isMobile ? 8 : 10,
               }}
             >
               {uploadedFiles.map((file) => (
@@ -732,9 +737,11 @@ export default function BatchResize() {
             <div
               style={{
                 display: "flex",
-                alignItems: "center",
+                flexDirection: isMobile ? "column" : "row",
+                alignItems: isMobile ? "stretch" : "center",
                 justifyContent: "space-between",
                 marginBottom: 16,
+                gap: isMobile ? 12 : 0,
               }}
             >
               <div>
@@ -775,8 +782,8 @@ export default function BatchResize() {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-                gap: 12,
+                gridTemplateColumns: `repeat(auto-fill, minmax(${isMobile ? 150 : 220}px, 1fr))`,
+                gap: isMobile ? 8 : 12,
               }}
             >
               {results.map((img, idx) => (

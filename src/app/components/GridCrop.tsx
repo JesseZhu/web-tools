@@ -32,9 +32,11 @@ function getGridModeLabel(mode: GridMode) {
 function GridModeSelector({
   value,
   onChange,
+  isMobile,
 }: {
   value: GridMode;
   onChange: (mode: GridMode) => void;
+  isMobile: boolean;
 }) {
   const options: GridMode[] = ["auto", ...SUPPORTED_GRID_SIZES];
 
@@ -44,11 +46,12 @@ function GridModeSelector({
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
-        padding: 6,
+        padding: isMobile ? 4 : 6,
         borderRadius: 14,
         background: "var(--bg-surface)",
         border: "1px solid var(--border-subtle)",
         flexWrap: "wrap",
+        justifyContent: "center",
       }}
     >
       {options.map((option) => {
@@ -60,11 +63,11 @@ function GridModeSelector({
             type="button"
             onClick={() => onChange(option)}
             style={{
-              padding: "8px 12px",
+              padding: isMobile ? "6px 10px" : "8px 12px",
               borderRadius: 10,
               border: "none",
               cursor: "pointer",
-              fontSize: 13,
+              fontSize: isMobile ? 12 : 13,
               fontWeight: active ? 700 : 500,
               background: active ? "var(--accent)" : "transparent",
               color: active ? "white" : "var(--text-secondary)",
@@ -273,6 +276,7 @@ export default function GridCrop() {
   const [isDragOver, setIsDragOver] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isMobile, setIsMobile] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -284,6 +288,13 @@ export default function GridCrop() {
     displayHeight: DEFAULT_DISPLAY_SIZE,
     scale: 1,
   });
+
+  useEffect(() => {
+    const checkMobile = () => setIsMobile(window.innerWidth < 768);
+    checkMobile();
+    window.addEventListener("resize", checkMobile);
+    return () => window.removeEventListener("resize", checkMobile);
+  }, []);
 
   const updateCanvasMetrics = useCallback(() => {
     const container = previewContainerRef.current;
@@ -539,17 +550,17 @@ export default function GridCrop() {
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          padding: "40px 24px",
-          gap: 32,
+          padding: isMobile ? "16px" : "40px 24px",
+          gap: isMobile ? 20 : 32,
         }}
       >
         {/* Idle: Upload zone */}
         {appState === "idle" && (
           <div className="animate-slide-up" style={{ width: "100%", maxWidth: 560 }}>
-            <div style={{ textAlign: "center", marginBottom: 36 }}>
+            <div style={{ textAlign: "center", marginBottom: isMobile ? 24 : 36 }}>
               <h2
                 style={{
-                  fontSize: 32,
+                  fontSize: isMobile ? 24 : 32,
                   fontWeight: 700,
                   color: "var(--text-primary)",
                   letterSpacing: "-0.03em",
@@ -560,14 +571,14 @@ export default function GridCrop() {
                 裁切你的{" "}
                 <span className="text-gradient">宫格</span> 表情包
               </h2>
-              <p style={{ color: "var(--text-secondary)", fontSize: 15 }}>
+              <p style={{ color: "var(--text-secondary)", fontSize: isMobile ? 13 : 15 }}>
                 保持原图坐标分析与裁切，支持自动识别或手动选择 2 × 2、3 × 3、5 × 5
               </p>
             </div>
 
             <div style={{ marginBottom: 20, display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
               <span style={{ fontSize: 12, color: "var(--text-muted)" }}>网格模式</span>
-              <GridModeSelector value={gridMode} onChange={handleGridModeChange} />
+              <GridModeSelector value={gridMode} onChange={handleGridModeChange} isMobile={isMobile} />
               <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                 当前模式：{getGridModeLabel(gridMode)}
                 {gridMode === "auto" ? "，上传后自动判断" : ""}
@@ -586,8 +597,8 @@ export default function GridCrop() {
               onClick={() => fileInputRef.current?.click()}
               style={{
                 border: `2px dashed ${isDragOver ? "var(--accent)" : "var(--border-default)"}`,
-                borderRadius: 20,
-                padding: "60px 32px",
+                borderRadius: isMobile ? 16 : 20,
+                padding: isMobile ? "32px 20px" : "60px 32px",
                 textAlign: "center",
                 cursor: "pointer",
                 background: isDragOver ? "var(--cell-active)" : "var(--bg-surface)",
@@ -688,11 +699,11 @@ export default function GridCrop() {
         {(appState === "preview" || appState === "cropping" || appState === "done") && (
           <div
             className="animate-fade-in-scale"
-            style={{ width: "100%", maxWidth: 1100, display: "flex", flexDirection: "column", alignItems: "center", gap: 24 }}
+            style={{ width: "100%", maxWidth: 1100, display: "flex", flexDirection: "column", alignItems: "center", gap: isMobile ? 16 : 24 }}
           >
             {/* 1. Original image + grid */}
             <div style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: isMobile ? 6 : 8 }}>
                 <div
                   style={{
                     width: 8, height: 8, borderRadius: 2,
@@ -714,12 +725,12 @@ export default function GridCrop() {
                 </span>
                 {imageDimensions && (
                   <span style={{ fontSize: 11, color: "var(--text-muted)", background: "var(--bg-elevated)", padding: "2px 8px", borderRadius: 10, border: "1px solid var(--border-subtle)" }}>
-                    原图 {imageDimensions.width} × {imageDimensions.height}
+                    {imageDimensions.width} × {imageDimensions.height}
                   </span>
                 )}
               </div>
 
-              <GridModeSelector value={gridMode} onChange={handleGridModeChange} />
+              <GridModeSelector value={gridMode} onChange={handleGridModeChange} isMobile={isMobile} />
 
               <div
                 ref={previewContainerRef}
@@ -851,16 +862,16 @@ export default function GridCrop() {
         {/* Results */}
         {appState === "done" && results.length > 0 && (
           <div className="animate-slide-up" style={{ width: "100%", maxWidth: 1100 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
+            <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", alignItems: isMobile ? "flex-start" : "center", justifyContent: "space-between", marginBottom: 20, gap: isMobile ? 12 : 0 }}>
               <div>
                 <h3 style={{
-                  fontSize: 18, fontWeight: 700, color: "var(--text-primary)",
+                  fontSize: isMobile ? 16 : 18, fontWeight: 700, color: "var(--text-primary)",
                   marginBottom: 4, fontFamily: "var(--font-fraunces), serif",
                 }}>
                   裁切完成
                 </h3>
                 <p style={{ fontSize: 13, color: "var(--text-muted)" }}>
-                  {resolvedGridSize} × {resolvedGridSize} 网格，共 {activeResults.length} 个表情包 · 点击图片下载单个 · 打包下载全部
+                  {resolvedGridSize} × {resolvedGridSize} 网格，共 {activeResults.length} 个表情包
                 </p>
               </div>
               <button className="btn-primary" onClick={downloadAll}>
@@ -873,7 +884,7 @@ export default function GridCrop() {
               </button>
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 12 }}>
+            <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(${isMobile ? 140 : 220}px, 1fr))`, gap: isMobile ? 8 : 12 }}>
               {results.map((cell, idx) =>
                 cell.hasContent ? (
                   <div
